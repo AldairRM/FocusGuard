@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>$(FocusGuardTfm)-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>FocusGuard.Desktop</RootNamespace>
+    <AssemblyName>FocusGuard</AssemblyName>
+    <ApplicationIcon>Assets\focusguard.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\*.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="Hardcodet.NotifyIcon.Wpf" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FocusGuard.Infrastructure\FocusGuard.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

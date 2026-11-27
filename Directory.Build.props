@@ -1,0 +1,19 @@
+<Project>
+  <!--
+    TFM centralizado. A stack alvo é .NET 10 LTS; o ambiente atual só tem o SDK 9.0.315,
+    então a Etapa 1 compila em net9.0 (decisão do usuário, ver docs/PROGRESS.md).
+    Para migrar: instalar o SDK 10 e trocar FocusGuardTfm para net10.0.
+  -->
+  <PropertyGroup>
+    <FocusGuardTfm>net9.0</FocusGuardTfm>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <Authors>FocusGuard</Authors>
+    <Product>FocusGuard</Product>
+    <Version>0.1.0</Version>
+    <SatelliteResourceLanguages>pt-BR</SatelliteResourceLanguages>
+  </PropertyGroup>
+</Project>

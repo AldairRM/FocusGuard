@@ -1,0 +1,30 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = crlf
+insert_final_newline = true
+indent_style = space
+indent_size = 4
+trim_trailing_whitespace = true
+
+[*.{csproj,props,targets,xml,xaml,json,yml}]
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+[*.cs]
+csharp_style_namespace_declarations = file_scoped:warning
+csharp_using_directive_placement = outside_namespace
+dotnet_sort_system_directives_first = true
+# Mensagens de log em PT-BR com templates; CA1848 (LoggerMessage) é excessivo para o protótipo.
+dotnet_diagnostic.CA1848.severity = none
+# Identificadores em inglês, mas textos de UI em PT-BR são literais intencionais.
+dotnet_diagnostic.CA1303.severity = none
+# P/Invoke com DllImport simples é suficiente; LibraryImport exige unsafe/partial.
+dotnet_diagnostic.SYSLIB1054.severity = none
+# Nomes de testes xUnit usam underscores.
+dotnet_diagnostic.CA1707.severity = none
+# Start/Stop são idiomáticos em C#; a regra visa consumidores VB, que não existem aqui.
+dotnet_diagnostic.CA1716.severity = none

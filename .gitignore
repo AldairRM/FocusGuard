@@ -1,0 +1,30 @@
+## .NET
+bin/
+obj/
+*.user
+*.suo
+*.userprefs
+.vs/
+.vscode/
+.idea/
+*.swp
+TestResults/
+*.trx
+*.coverage
+coverage*/
+artifacts/
+publish/
+
+## SDK local (caso seja instalado no repositório)
+.dotnet/
+
+## Node / extensão (Etapa 3)
+node_modules/
+extension/dist/
+
+## Logs e dados locais
+logs/
+*.log
+*.db
+*.db-shm
+*.db-wal
