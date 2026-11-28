@@ -1,10 +1,13 @@
 using FocusGuard.Application;
 using FocusGuard.Application.Profiles;
+using FocusGuard.Domain.Schedules;
 using FocusGuard.Domain.Sessions;
 
 namespace FocusGuard.Desktop.Services;
 
 public sealed record UnlockPolicyChoice(UnlockLevel Level, string? NewPassword);
+
+public sealed record ScheduleChoice(WeekDays Days, TimeOnly Start, TimeOnly End, bool IsEnabled);
 
 /// <summary>Diálogos modais usados pelos view models (substituível em testes).</summary>
 public interface IDialogService
@@ -17,6 +20,9 @@ public interface IDialogService
     string? PromptText(string title, string label, string initialValue);
 
     UnlockPolicyChoice? ChooseUnlockPolicy(string profileName, UnlockPolicy current);
+
+    /// <summary>Cria (<paramref name="current"/> nulo) ou edita uma rotina; <c>null</c> se cancelado.</summary>
+    ScheduleChoice? EditSchedule(string profileName, Schedule? current);
 
     /// <summary>Retorna os caminhos selecionados (vazio se cancelado).</summary>
     IReadOnlyList<string> PickRunningApplications(string profileName, IReadOnlyList<RunningApplicationCandidate> candidates);

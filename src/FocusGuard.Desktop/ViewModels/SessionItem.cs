@@ -11,7 +11,9 @@ public sealed partial class SessionItem(FocusSession session) : ObservableObject
 
     public string ProfileName => Session.ProfileName;
 
-    public string EndsAtText => $"Termina às {Session.EndsAtUtc.ToLocalTime():HH:mm:ss}";
+    public string EndsAtText => Session.IsScheduled
+        ? $"Rotina · termina às {Session.EndsAtUtc.ToLocalTime():HH:mm}"
+        : $"Termina às {Session.EndsAtUtc.ToLocalTime():HH:mm:ss}";
 
     public string LevelText => $"Nível {UnlockLevelText.Name(Session.UnlockPolicy.Level)}";
 

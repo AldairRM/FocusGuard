@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Threading;
 using FocusGuard.Application;
 using FocusGuard.Application.Persistence;
+using FocusGuard.Application.Schedules;
 using FocusGuard.Desktop.Services;
 using FocusGuard.Desktop.ViewModels;
 using FocusGuard.Infrastructure;
@@ -89,6 +90,9 @@ public partial class App : System.Windows.Application
         _singleInstance.ActivationRequested += (_, _) => Dispatcher.BeginInvoke(ShowMainWindow);
 
         _host.Services.GetRequiredService<MainViewModel>().ReportRestoredSessions(restored);
+
+        // Depois de restaurar: uma rotina em andamento com sessão já salva não gera outra.
+        _host.Services.GetRequiredService<ScheduleRunner>().Start();
 
         if (!e.Args.Contains("--minimized", StringComparer.OrdinalIgnoreCase))
         {

@@ -12,4 +12,10 @@ public interface ISessionRepository
     IReadOnlyList<FocusSession> GetUnfinished();
 
     void MarkEnded(Guid sessionId, SessionEndReason reason, DateTimeOffset endedAtUtc);
+
+    /// <summary>
+    /// Verdadeiro se já houve sessão (ativa ou encerrada) para essa ocorrência de rotina: uma rotina
+    /// encerrada antes do fim não recomeça na mesma ocorrência.
+    /// </summary>
+    bool HasSessionForOccurrence(Guid scheduleId, DateTimeOffset occurrenceStartUtc);
 }

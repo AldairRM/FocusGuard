@@ -2,6 +2,7 @@ using System.Windows;
 using FocusGuard.Application;
 using FocusGuard.Application.Profiles;
 using FocusGuard.Desktop.Views;
+using FocusGuard.Domain.Schedules;
 using FocusGuard.Domain.Sessions;
 
 namespace FocusGuard.Desktop.Services;
@@ -32,6 +33,12 @@ public sealed class DialogService : IDialogService
     public UnlockPolicyChoice? ChooseUnlockPolicy(string profileName, UnlockPolicy current)
     {
         var dialog = new UnlockPolicyDialog(profileName, current) { Owner = Owner };
+        return dialog.ShowDialog() == true ? dialog.Choice : null;
+    }
+
+    public ScheduleChoice? EditSchedule(string profileName, Schedule? current)
+    {
+        var dialog = new ScheduleDialog(profileName, current) { Owner = Owner };
         return dialog.ShowDialog() == true ? dialog.Choice : null;
     }
 

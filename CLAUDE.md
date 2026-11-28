@@ -20,7 +20,7 @@ Na primeira execução, implemente apenas a Etapa 1 do roadmap, incluindo seu pr
 - Interface em PT-BR, moderna, simples, acessível, com estado ativo/inativo, contagem regressiva, programas e sites bloqueados, perfis e configurações.
 
 ## 3. Stack e arquitetura
-- C# / .NET 10 LTS, WPF, MVVM (CommunityToolkit.Mvvm quando útil), Hardcodet.NotifyIcon.Wpf ou alternativa compatível justificada.
+- C# / .NET 10 LTS (temporariamente `net9.0` por decisão do usuário; ver seção 9), WPF, MVVM (CommunityToolkit.Mvvm quando útil), Hardcodet.NotifyIcon.Wpf ou alternativa compatível justificada.
 - .NET Worker Service hospedado como Windows Service na versão definitiva.
 - WMI para eventos de criação de processos, com reconciliação periódica de baixa frequência quando necessária.
 - SQLite (Microsoft.Data.Sqlite), Named Pipes locais, xUnit.
@@ -101,6 +101,9 @@ SQLite com migrações versionadas, transações, parâmetros SQL e recuperaçã
 ### Etapa 2 — Motor persistente e perfis
 SQLite, CRUD de perfis/regras, sessões persistentes, restauração após reinício, níveis de desbloqueio e testes de sobreposição/expiração. Seleção de processos em execução. Aceite: regras sobrevivem ao reinício, perfis independentes funcionam, edição não enfraquece sessão rigorosa.
 
+### Etapa 2.5 — Rotinas semanais (antecipada da Etapa 5 a pedido do usuário)
+Rotinas por perfil: dias da semana + horário de início e fim em hora local (ex.: quinta e sexta das 9h às 18h bloqueiam os programas do perfil). Várias rotinas por perfil, ativar/desativar, editar e excluir; rotina que cruza a meia-noite pertence ao dia em que começa; horário de verão tratado. A sessão de rotina usa snapshot do perfil e seu nível de desbloqueio; encerrada antes do fim, não recomeça na mesma ocorrência. Sobreposição com sessão manual ou de outro perfil combina bloqueios. Com sessão rigorosa ativa, editar/desativar/excluir rotinas do perfil é recusado (criar é permitido). Aceite: rotina começa e termina sozinha no horário, abrir o app no meio da rotina bloqueia o restante, reinício não duplica nem reinicia a sessão. Limitação até a Etapa 4: só funciona com o FocusGuard aberto (pode estar oculto na bandeja).
+
 ### Etapa 3 — Extensão Brave
 Manifest V3, DNR, página de bloqueio, NativeHost e comunicação com motor via contrato local. Aceite: bloquear domínio e caminho, permitir exceção, tratar SPA/abas existentes, sincronizar após reconexão e liberar após expiração. Documentar instalação manual.
 
@@ -108,7 +111,7 @@ Manifest V3, DNR, página de bloqueio, NativeHost e comunicação com motor via 
 Migrar motor para Worker como serviço, Named Pipes autenticados, ACLs, inicialização automática, recuperação de falhas e notificação via desktop (serviço não exibe UI na sessão do usuário). Aceite: fechar desktop não encerra proteção; reiniciar Windows restaura sessão; comandos inválidos ou não autorizados são rejeitados. Registro real de serviço e testes privilegiados exigem autorização.
 
 ### Etapa 5 — Modos avançados
-Agendamento semanal, permanente, Pomodoro, limites diários, aplicativos MS Store, estatísticas locais. Testar horários, sobreposição, suspensão, inatividade e limites. Validar semântica de uso diário com usuário antes de codificar.
+Agendamento semanal (já entregue na Etapa 2.5; aqui só ajustes, como sites nas rotinas), permanente, Pomodoro, limites diários, aplicativos MS Store, estatísticas locais. Testar horários, sobreposição, suspensão, inatividade e limites. Validar semântica de uso diário com usuário antes de codificar.
 
 ### Etapa 6 — Distribuição
 Instalador/desinstalador (escolher tecnologia após avaliar), registro NativeHost, serviço e inicialização automática configurável, atualização sem perder dados, recuperação de emergência, documentação e testes ponta a ponta. Desinstalação limpa sem deixar políticas ou processos órfãos.
@@ -123,3 +126,10 @@ Instalador/desinstalador (escolher tecnologia após avaliar), registro NativeHos
 
 ## 8. Relatório ao final de cada etapa
 Informe: o que foi implementado, arquivos/projetos principais, comandos e resultados de build/teste, como executar e validar manualmente, limitações e decisões tomadas, e próxima etapa sugerida. Pare e aguarde autorização para avançar.
+
+## 9. Alterações solicitadas pelo usuário durante o projeto
+Estas decisões complementam e, quando conflitam, prevalecem sobre as seções anteriores. Detalhes em `docs/PROGRESS.md`.
+
+- **2026-11-26 — Alvo .NET 9.** O ambiente tem apenas o SDK 9; o usuário optou por compilar em `net9.0` em vez de instalar o SDK 10. O TFM fica centralizado em `Directory.Build.props` (`FocusGuardTfm`); migrar para `net10.0` quando o SDK 10 for instalado (`winget install Microsoft.DotNet.SDK.10`), mantendo pacotes compatíveis com ambos.
+- **2026-11-27 — Git e GitHub.** Cada etapa é commitada somente após o usuário validar os testes manuais e autorizar o commit daquela etapa (autorização não se estende à etapa seguinte). O usuário autorizou criar um repositório novo no GitHub dele *se não houvesse Git*; como o repositório local já existia, nada foi publicado. Push e criação de remoto continuam exigindo autorização explícita (o GitHub CLI `gh` não está instalado).
+- **2026-11-28 — Rotinas semanais antes da Etapa 3.** O usuário pediu, antes da extensão do Brave, rotinas do tipo "quinta e sexta das 9h às 18h bloqueia os itens do perfil". O agendamento semanal foi antecipado da Etapa 5 como **Etapa 2.5** (ver seção 6). A Etapa 3 (Brave) segue depois da validação da 2.5.

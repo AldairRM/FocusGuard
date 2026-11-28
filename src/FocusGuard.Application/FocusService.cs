@@ -2,6 +2,8 @@ using System.Security.Cryptography;
 using FocusGuard.Application.Blocking;
 using FocusGuard.Application.Persistence;
 using FocusGuard.Application.Sessions;
+using FocusGuard.Domain.Profiles;
+using FocusGuard.Domain.Schedules;
 using FocusGuard.Domain.Sessions;
 using Microsoft.Extensions.Logging;
 
@@ -25,6 +27,9 @@ public sealed class FocusService : IDisposable
     private readonly UnlockOptions _options;
     private readonly ILogger<FocusService> _logger;
     private readonly Lock _gate = new();
+
+    // Serializa inícios (UI e rotinas em threads diferentes): uma sessão por perfil.
+    private readonly Lock _startGate = new();
     private readonly Dictionary<Guid, UnlockAttempt> _attempts = [];
 
     public FocusService(
@@ -108,39 +113,78 @@ public sealed class FocusService : IDisposable
 
     public StartSessionResult StartTimerSession(Guid profileId, TimeSpan duration)
     {
-        var profile = _profiles.Find(profileId);
-        if (profile is null)
-        {
-            return new StartSessionResult(StartSessionError.ProfileNotFound);
-        }
-
-        if (FindActiveSessionForProfile(profileId) is not null)
-        {
-            return new StartSessionResult(StartSessionError.AlreadyActive);
-        }
-
-        if (profile.ApplicationRules.Count == 0)
-        {
-            return new StartSessionResult(StartSessionError.NoRules);
-        }
-
         if (duration <= TimeSpan.Zero || duration > FocusSession.MaxTimerDuration)
         {
             return new StartSessionResult(StartSessionError.InvalidDuration);
         }
 
-        var session = FocusSession.StartTimer(profile, duration, _time.GetUtcNow());
+        return StartSession(profileId, (profile, now) => FocusSession.StartTimer(profile, duration, now));
+    }
 
-        // Persistir antes de bloquear: se o app cair logo depois, a sessão é restaurada.
-        _sessions.Add(session);
-        try
+    /// <summary>
+    /// Inicia a sessão de uma ocorrência de rotina, do momento atual até o fim da ocorrência. Cada
+    /// ocorrência gera no máximo uma sessão: se ela foi encerrada antes do fim, não recomeça.
+    /// </summary>
+    public StartSessionResult StartScheduledSession(Schedule schedule, ScheduleOccurrence occurrence)
+    {
+        ArgumentNullException.ThrowIfNull(schedule);
+
+        return StartSession(schedule.ProfileId, (profile, now) =>
         {
-            _engine.Start(session);
-        }
-        catch (InvalidOperationException)
+            if (!occurrence.Contains(now))
+            {
+                return StartSessionError.OccurrenceNotActive;
+            }
+
+            if (_sessions.HasSessionForOccurrence(schedule.Id, occurrence.StartUtc))
+            {
+                return StartSessionError.OccurrenceAlreadyHandled;
+            }
+
+            return FocusSession.StartScheduled(profile, schedule.Id, occurrence, now);
+        });
+    }
+
+    private StartSessionResult StartSession(Guid profileId, Func<Profile, DateTimeOffset, SessionCreation> create)
+    {
+        FocusSession session;
+        lock (_startGate)
         {
-            TryMarkEnded(session.Id, SessionEndReason.EndedByUser, _time.GetUtcNow());
-            throw;
+            var profile = _profiles.Find(profileId);
+            if (profile is null)
+            {
+                return new StartSessionResult(StartSessionError.ProfileNotFound);
+            }
+
+            if (FindActiveSessionForProfile(profileId) is not null)
+            {
+                return new StartSessionResult(StartSessionError.AlreadyActive);
+            }
+
+            if (profile.ApplicationRules.Count == 0)
+            {
+                return new StartSessionResult(StartSessionError.NoRules);
+            }
+
+            var created = create(profile, _time.GetUtcNow());
+            if (created.Session is null)
+            {
+                return new StartSessionResult(created.Error);
+            }
+
+            session = created.Session;
+
+            // Persistir antes de bloquear: se o app cair logo depois, a sessão é restaurada.
+            _sessions.Add(session);
+            try
+            {
+                _engine.Start(session);
+            }
+            catch (InvalidOperationException)
+            {
+                TryMarkEnded(session.Id, SessionEndReason.EndedByUser, _time.GetUtcNow());
+                throw;
+            }
         }
 
         StateChanged?.Invoke(this, EventArgs.Empty);
@@ -337,6 +381,14 @@ public sealed class FocusService : IDisposable
     {
         _engine.SessionEnded -= OnSessionEnded;
         _engine.ProcessBlocked -= OnProcessBlocked;
+    }
+
+    /// <summary>Sessão criada ou motivo da recusa.</summary>
+    private readonly record struct SessionCreation(FocusSession? Session, StartSessionError Error)
+    {
+        public static implicit operator SessionCreation(FocusSession session) => new(session, StartSessionError.None);
+
+        public static implicit operator SessionCreation(StartSessionError error) => new(null, error);
     }
 
     private sealed class UnlockAttempt

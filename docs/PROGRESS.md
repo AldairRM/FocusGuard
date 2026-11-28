@@ -5,13 +5,16 @@
 
 ## Situação atual
 
-- **Etapa autorizada:** 2 — Motor persistente e perfis (autorizada pelo usuário em 2026-11-27).
-- **Status:** concluída; validada manualmente pelo usuário em 2026-11-28 ("funcionou tudo").
-- **Git:** Etapa 1 commitada (`b6c8c14`); Etapa 2 commitada com autorização (2026-11-28).
+- **Etapa autorizada:** 3 — Extensão Brave (usuário, 2026-11-28: "pode commitar e vamos dar
+  continuidade").
+- **Etapa 2.5 (rotinas):** aprovada pelo usuário ("perfeito") e commitada com autorização. O
+  usuário não detalhou a execução do roteiro R.1–R.14; resultados manuais não foram informados.
+- **Etapa 2:** concluída; validada manualmente pelo usuário em 2026-11-28 ("funcionou tudo").
+- **Git:** Etapa 1 `b6c8c14`; Etapa 2 `afebabc`; Etapa 2.5 commitada (autorizados).
 - **GitHub:** o usuário autorizou criar um repositório caso não houvesse Git; o repositório Git
   local já existia, então nada foi publicado. O GitHub CLI (`gh`) não está instalado. Pendente:
   decisão do usuário sobre o remoto.
-- **Última atualização:** 2026-11-27.
+- **Última atualização:** 2026-11-28.
 
 ## Ambiente verificado
 
@@ -27,6 +30,63 @@
 
 Concluída e validada manualmente pelo usuário em 2026-11-27 ("testes manuais feitos"; não detalhou
 falhas nem o teste com a Steam S.1–S.3). Commit `b6c8c14`.
+
+## Etapa 2.5 — Rotinas semanais (pedido do usuário em 2026-11-28)
+
+Pedido: "antes de irmos para a etapa 3 do Brave, criar rotinas, por exemplo: quinta e sexta das 9
+às 18 vai bloquear esses itens do perfil". Antecipa o agendamento semanal da Etapa 5 (registrado
+em `CLAUDE.md`, seções 6 e 9).
+
+| Item | Status | Evidência |
+|---|---|---|
+| Rotina por perfil: dias + início/fim em hora local; várias por perfil; ativar/desativar/editar/excluir | ✅ código / ⏳ manual R.1, R.9, R.13 | `ScheduleServiceTests`, `Schedules_round_trip_and_are_deleted_with_their_profile` |
+| Ocorrências: início inclusivo, fim exclusivo, só nos dias marcados, cruzando a meia-noite | ✅ código / ⏳ manual R.2, R.3, R.11 | `ScheduleTests` |
+| Horário de verão (lacuna e ambiguidade) | ✅ | `Start_inside_the_spring_forward_gap_*`, `Fall_back_uses_real_elapsed_time_*` (fuso de teste) |
+| Rotina inicia e termina sozinha; abrir no meio bloqueia o restante | ✅ código / ⏳ manual R.2–R.4, R.6 | `Routine_blocks_from_start_until_end_*`, `Opening_the_app_during_a_routine_*`; smoke test real |
+| Uma sessão por ocorrência: encerrar antes do fim não recomeça (nem após reiniciar) | ✅ código / ⏳ manual R.7 | `Ending_a_routine_early_*`, `Routine_ended_early_stays_ended_after_restart`, `Scheduled_session_keeps_its_occurrence_*` |
+| Reinício restaura sem duplicar nem reiniciar | ✅ código / ⏳ manual R.5, R.14 | `Restart_restores_the_routine_session_*`; smoke test real (mesmo ID de sessão após reabrir) |
+| Sobreposição: sessão manual → rotina assume ao terminar; perfis diferentes combinam; rotinas encostadas sem intervalo | ✅ código / ⏳ manual R.8 | `Manual_session_running_when_routine_starts_*`, `Routines_of_different_profiles_combine_blocks`, `Back_to_back_routines_*` |
+| Nível de desbloqueio do perfil vale para a rotina; Rigoroso bloqueia editar/desativar/excluir rotinas | ✅ código / ⏳ manual R.10 | `Early_end_respects_the_profile_unlock_level`, `Strict_session_blocks_weakening_routines_*` |
+| Migração SQLite v2 preserva dados da v1 | ✅ | `Version_1_database_is_upgraded_keeping_data`; smoke test ("Migração 2 aplicada") |
+| UI: seção Rotinas, diálogo com atalhos de dias, cartão "Rotina · termina às" | ✅ código / ⏳ manual | Capturas do smoke test (painel e diálogo renderizados) |
+| Aceite manual (roteiro R.1–R.14) | ✅ aprovado pelo usuário (sem detalhamento por item) | Usuário, 2026-11-28: "perfeito, pode commitar" |
+
+### Comandos executados e resultados reais (2026-11-28)
+
+```text
+dotnet build                     → 0 avisos, 0 erros
+dotnet test                      → UnitTests: 175/175 (antes 145) · IntegrationTests: 28/28 (antes 25), ~13 s
+smoke test (FOCUSGUARD_DATA_DIR isolado, banco semeado com programa + 3 rotinas)
+                                 → "Migração 2 aplicada: Rotinas semanais"; ao abrir dentro da rotina:
+                                   "Rotina … iniciou a sessão … até 12:21Z"; cartão "Rotina · termina às 09:21";
+                                   reabrir restaurou a MESMA sessão (sem nova "Rotina iniciou");
+                                   diálogo "Nova rotina" aberto via UI Automation e renderizado
+```
+
+Problemas encontrados e corrigidos:
+- Teste de rotinas encostadas avançava o relógio direto para 12:00 (o runner nunca via a rotina
+  9–12, comportamento correto, igual a abrir o app ao meio-dia); o teste passou a avançar em etapas.
+- Status das rotinas truncado em 1200 px → linhas compactas com quebra.
+
+### Decisões (Etapa 2.5)
+
+- Rotina = sessão com origem (`ScheduleOrigin`: rotina + início da ocorrência), reaproveitando
+  motor, snapshot, níveis de desbloqueio e restauração. Sem nível próprio: usa o do perfil.
+- Horários em hora local (minutos inteiros), ocorrências em UTC via `TimeProvider.LocalTimeZone`.
+  Lacuna do horário de verão → primeiro minuto válido; ambiguidade → primeira ocorrência.
+- Fim menor que início = termina no dia seguinte; a ocorrência pertence ao dia em que começa.
+  Início igual ao fim é recusado (rotina de 24 h não é suportada).
+- `FocusSession.MaxSessionDuration` = 25 h (rotina de quase 24 h pode ganhar 1 h no horário de
+  verão); temporizador manual segue limitado a 24 h.
+- Encerrar uma rotina antes do fim vale para aquela ocorrência inteira; a próxima ocorrência
+  bloqueia normalmente.
+- Sessão manual ativa no início da rotina tem prioridade; a rotina cobre o restante quando ela
+  terminar. Início manual durante a rotina do mesmo perfil é recusado ("já tem sessão ativa").
+- Com sessão rigorosa do perfil: criar rotina permitido; editar/desativar/excluir recusados no
+  serviço. Sem sessão rigorosa, mudanças valem para as próximas ocorrências.
+- `ScheduleRunner` verifica no máximo a cada 1 min (sem polling de alta frequência) e reavalia em
+  mudanças de rotinas/perfis e no fim de sessões.
+- Perfil sem programas: a rotina é ignorada (registrado uma vez no log), sem erro.
 
 ## Etapa 2 — Checklist
 
@@ -47,7 +107,7 @@ falhas nem o teste com a Steam S.1–S.3). Commit `b6c8c14`.
 | UI: perfis, nível, sessões ativas, diálogos de desbloqueio | ✅ código / ⏳ manual | smoke test: janela renderiza (3 colunas), banco e log criados, 2ª instância sai |
 | Aceite manual (roteiro 2.1–2.21) | ✅ | Usuário, 2026-11-28: "funcionou tudo" |
 
-## Comandos executados e resultados reais (2026-11-27)
+## Etapa 2 — Comandos executados e resultados reais (2026-11-27)
 
 ```text
 dotnet build                     → 0 avisos, 0 erros (TreatWarningsAsErrors + latest-recommended)
@@ -95,7 +155,8 @@ Problemas encontrados e corrigidos na Etapa 2:
 
 ## Limitações conhecidas / pendências
 
-- Enquanto o FocusGuard está fechado não há bloqueio; a sessão é retomada ao reabrir (Etapa 4).
+- Enquanto o FocusGuard está fechado não há bloqueio e rotinas não começam; a sessão é retomada ao
+  reabrir (Etapa 4). Uma rotina inteira com o app fechado não gera sessão depois.
 - Não inicia com o Windows (Etapas 4/6).
 - Latência de detecção sem admin: ~1–2 s (`WITHIN 1`).
 - Processos filhos/launchers que sobrevivem ao principal não são tratados.
@@ -108,9 +169,10 @@ Problemas encontrados e corrigidos na Etapa 2:
 
 ## Próximos passos
 
-1. **Usuário:** executar `docs/MANUAL_TESTS.md` seção Etapa 2 (2.1–2.21) e relatar resultados.
-2. **Usuário:** autorizar o commit da Etapa 2 e decidir sobre o GitHub (instalar `gh` e criar o
+1. **Usuário:** executar `docs/MANUAL_TESTS.md` seção Etapa 2.5 (R.1–R.14) e relatar resultados.
+2. **Usuário:** autorizar o commit da Etapa 2.5 e decidir sobre o GitHub (instalar `gh` e criar o
    repositório, ou criar o repositório vazio pelo site e informar a URL para `git remote add`).
 3. **Usuário (opcional):** instalar o SDK .NET 10 para migrar o TFM.
 4. Após validação: Etapa 3 — extensão Brave (Manifest V3, DNR, página de bloqueio), NativeHost e
-   contrato local com o motor; migração SQLite v2 com `website_rules`.
+   contrato local com o motor; migração SQLite v3 com `website_rules` (sites também valerão nas
+   rotinas, pois elas usam o snapshot do perfil).

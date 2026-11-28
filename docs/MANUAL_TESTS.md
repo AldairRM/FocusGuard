@@ -108,3 +108,27 @@ use a pasta padrão.)
 |---|---|---|
 | 2.20 | Abra `logs\focusguard.log` na pasta de dados. | Início/fim de sessões, programas encerrados e migrações registrados; **nenhuma senha** ou texto de desbloqueio aparece. |
 | 2.21 | (Pasta isolada) Com o app fechado, substitua `focusguard.db` por um arquivo de texto e abra o app. | Mensagem oferece mover o arquivo para backup; **Sim** cria dados novos e mantém `focusguard.db.corrompido-<data>`; **Não** sai sem alterar nada. |
+
+## Etapa 2.5 — Rotinas semanais
+
+Use o perfil **Trabalho** com o executável descartável cadastrado e nível **Normal** (exceto onde
+indicado). Para não esperar horários reais, crie rotinas com o **dia de hoje** e horários a poucos
+minutos de agora (ex.: agora 14:07 → início 14:09, fim 14:12). A pasta isolada
+(`FOCUSGUARD_DATA_DIR`) também serve aqui.
+
+| # | Passo | Resultado esperado |
+|---|---|---|
+| R.1 | **+ Nova rotina…**: tente salvar sem dia marcado, com início `25:00` e com início igual ao fim. Teste os atalhos **Dias úteis**, **Fins de semana** e **Todos**. | Mensagens de erro claras; nada é salvo. Os atalhos marcam os dias certos. |
+| R.2 | Crie a rotina de hoje, início em ~2 min e fim ~3 min depois. Abra o executável descartável. | A lista mostra "próxima: hoje às HH:MM". No horário de início: notificação "Rotina de foco iniciada", cartão "Rotina · termina às HH:MM" em Sessões ativas e o executável descartável é encerrado. |
+| R.3 | Aguarde o fim da rotina. | Sessão termina sozinha ("Sessão … concluída"); o programa volta a abrir. A rotina mostra a próxima ocorrência (próxima semana, se só hoje estiver marcado). |
+| R.4 | Crie uma rotina que já começou (início 1 min atrás, fim em 10 min). | A sessão começa imediatamente e termina no fim da rotina (não dura 10 min "cheios" a partir de agora). |
+| R.5 | Com essa rotina ativa, **Sair** pela bandeja (confirme) e abra o app de novo. | Notificação "Sessões retomadas"; o mesmo fim; **só uma** sessão no painel. |
+| R.6 | Saia do app antes do início de uma rotina e abra-o depois que ela começou. | A sessão começa ao abrir, valendo até o fim da rotina. |
+| R.7 | Durante uma rotina, clique **Encerrar…** (nível Normal). Aguarde 2 min. | Sessão encerrada e **não** recomeça na mesma ocorrência. |
+| R.8 | Rotina começando em 2 min; antes disso, inicie uma sessão manual de **3 min** no mesmo perfil. | Ao iniciar a rotina, nada duplica (o painel mostra a sessão manual). Quando a manual termina, a sessão da rotina começa e vai até o fim da rotina. |
+| R.9 | (a) Com uma rotina em andamento e sessão ativa, clique **Desativar**. (b) Crie uma rotina que começa em 2 min, desative-a antes do início, espere passar o início e clique **Ativar**. | (a) A sessão já iniciada continua (aviso "continua até o horário previsto"). (b) Desativada, nada começa; ao ativar dentro do horário, a sessão começa na hora. |
+| R.10 | Perfil em nível **Rigoroso** com rotina em andamento. | Cartão "Sem encerramento antecipado". **Editar**, **Desativar/Ativar** e **Excluir** das rotinas ficam desabilitados; **+ Nova rotina…** continua funcionando. Após o fim, os botões voltam. |
+| R.11 | Crie uma rotina 22:00–06:00. | A lista mostra "22:00–06:00 (até o dia seguinte)"; o diálogo informa que termina no dia seguinte. |
+| R.12 | Rotina em perfil sem programas, em andamento. | Nenhuma sessão é criada (e não há erro). Ao adicionar um programa durante o horário, a sessão começa. |
+| R.13 | Exclua um perfil (sem sessão ativa) que tenha rotinas. | Confirmação menciona rotinas; perfil e rotinas somem. |
+| R.14 | (Opcional) Rotina em andamento e **reinicie o Windows**; abra o FocusGuard. | Sessão retomada até o fim da rotina, sem duplicar. |

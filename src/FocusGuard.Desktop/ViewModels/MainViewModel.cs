@@ -10,6 +10,7 @@ using FocusGuard.Application.Persistence;
 using FocusGuard.Application.Processes;
 using FocusGuard.Application.Profiles;
 using FocusGuard.Application.Rules;
+using FocusGuard.Application.Schedules;
 using FocusGuard.Application.Sessions;
 using FocusGuard.Desktop.Services;
 using FocusGuard.Domain.Sessions;
@@ -35,17 +36,32 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private readonly FocusService _focus;
     private readonly ProfileService _profiles;
+    private readonly ScheduleService _schedules;
+    private readonly ScheduleRunner _runner;
+    private readonly TimeProvider _time;
     private readonly IFilePicker _filePicker;
     private readonly IDialogService _dialogs;
     private readonly ILogger<MainViewModel> _logger;
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _countdown;
     private readonly Dictionary<Guid, DateTime> _lastNotificationByRule = [];
+    private long _lastScheduleRefreshMinute;
 
-    public MainViewModel(FocusService focus, ProfileService profiles, IFilePicker filePicker, IDialogService dialogs, ILogger<MainViewModel> logger)
+    public MainViewModel(
+        FocusService focus,
+        ProfileService profiles,
+        ScheduleService schedules,
+        ScheduleRunner runner,
+        TimeProvider time,
+        IFilePicker filePicker,
+        IDialogService dialogs,
+        ILogger<MainViewModel> logger)
     {
         _focus = focus;
         _profiles = profiles;
+        _schedules = schedules;
+        _runner = runner;
+        _time = time;
         _filePicker = filePicker;
         _dialogs = dialogs;
         _logger = logger;
@@ -59,6 +75,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _focus.ProcessBlocked += OnProcessBlocked;
         _focus.SessionEnded += OnSessionEnded;
         _profiles.ProfilesChanged += OnStateChanged;
+        _schedules.SchedulesChanged += OnStateChanged;
+        _runner.ScheduledSessionStarted += OnScheduledSessionStarted;
 
         RefreshAll();
         SelectedProfile = Profiles.FirstOrDefault();
@@ -73,13 +91,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<SessionItem> Sessions { get; } = [];
 
+    public ObservableCollection<ScheduleItem> Schedules { get; } = [];
+
     public ObservableCollection<string> Activity { get; } = [];
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelectedProfile), nameof(SelectedProfileName), nameof(TrayStartLabel))]
     [NotifyCanExecuteChangedFor(
         nameof(RenameProfileCommand), nameof(DeleteProfileCommand), nameof(ChangeUnlockLevelCommand),
-        nameof(AddProgramsCommand), nameof(AddRunningProgramsCommand), nameof(StartSessionCommand))]
+        nameof(AddProgramsCommand), nameof(AddRunningProgramsCommand), nameof(StartSessionCommand), nameof(NewScheduleCommand))]
     private ProfileItem? _selectedProfile;
 
     [ObservableProperty]
@@ -102,7 +122,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private bool _isSelectedProfileActive;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(RemoveRuleCommand), nameof(ChangeUnlockLevelCommand))]
+    [NotifyCanExecuteChangedFor(
+        nameof(RemoveRuleCommand), nameof(ChangeUnlockLevelCommand),
+        nameof(EditScheduleCommand), nameof(ToggleScheduleCommand), nameof(DeleteScheduleCommand))]
     private bool _isSelectedProfileLocked;
 
     [ObservableProperty]
@@ -122,6 +144,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public string SelectedProfileName => SelectedProfile?.Name ?? "Nenhum perfil";
 
     public bool HasRules => Rules.Count > 0;
+
+    public bool HasSchedules => Schedules.Count > 0;
 
     public bool HasSessions => Sessions.Count > 0;
 
@@ -197,7 +221,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void DeleteProfile()
     {
         var profile = SelectedProfile!;
-        if (!_dialogs.Confirm("Excluir perfil", $"Excluir o perfil “{profile.Name}” e seus programas cadastrados?"))
+        if (!_dialogs.Confirm("Excluir perfil", $"Excluir o perfil “{profile.Name}” com seus programas e rotinas?"))
         {
             return;
         }
@@ -340,6 +364,122 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     : $"{item.DisplayName} removido."
                 : Describe(result.Error);
         });
+    }
+
+    // ---------- Rotinas ----------
+
+    [RelayCommand(CanExecute = nameof(HasSelectedProfile))]
+    private void NewSchedule()
+    {
+        var profile = SelectedProfile!;
+        var choice = _dialogs.EditSchedule(profile.Name, current: null);
+        if (choice is null)
+        {
+            return;
+        }
+
+        TryRun(() =>
+        {
+            var result = _schedules.Add(profile.Id, choice.Days, choice.Start, choice.End);
+            FeedbackMessage = result.Succeeded
+                ? $"Rotina criada: {ScheduleText.Days(choice.Days)}, {ScheduleText.Interval(result.Schedule!)}."
+                    + (profile.Profile.ApplicationRules.Count == 0 ? " Adicione programas ao perfil para que ela bloqueie algo." : "")
+                : Describe(result.Error);
+        });
+    }
+
+    private bool CanEditSchedule(ScheduleItem? item) => item is not null && !IsSelectedProfileLocked;
+
+    [RelayCommand(CanExecute = nameof(CanEditSchedule))]
+    private void EditSchedule(ScheduleItem? item)
+    {
+        var profile = SelectedProfile;
+        if (item is null || profile is null)
+        {
+            return;
+        }
+
+        var choice = _dialogs.EditSchedule(profile.Name, item.Schedule);
+        if (choice is null)
+        {
+            return;
+        }
+
+        TryRun(() =>
+        {
+            var result = _schedules.Update(item.Id, choice.Days, choice.Start, choice.End, choice.IsEnabled);
+            FeedbackMessage = result.Succeeded ? "Rotina alterada." + RunningOccurrenceNote(item) : Describe(result.Error);
+        });
+    }
+
+    [RelayCommand(CanExecute = nameof(CanEditSchedule))]
+    private void ToggleSchedule(ScheduleItem? item)
+    {
+        if (item is null)
+        {
+            return;
+        }
+
+        TryRun(() =>
+        {
+            var result = _schedules.SetEnabled(item.Id, !item.IsEnabled);
+            FeedbackMessage = result.Succeeded
+                ? (item.IsEnabled ? "Rotina desativada." : "Rotina ativada.") + RunningOccurrenceNote(item)
+                : Describe(result.Error);
+        });
+    }
+
+    [RelayCommand(CanExecute = nameof(CanEditSchedule))]
+    private void DeleteSchedule(ScheduleItem? item)
+    {
+        if (item is null || !_dialogs.Confirm("Excluir rotina", $"Excluir a rotina {item.DaysText}, {item.IntervalText}?"))
+        {
+            return;
+        }
+
+        TryRun(() =>
+        {
+            var result = _schedules.Delete(item.Id);
+            FeedbackMessage = result.Succeeded ? "Rotina excluída." + RunningOccurrenceNote(item) : Describe(result.Error);
+        });
+    }
+
+    /// <summary>A sessão de rotina em andamento usa o snapshot: mudanças valem para as próximas ocorrências.</summary>
+    private string RunningOccurrenceNote(ScheduleItem item) =>
+        _focus.ActiveSessions.Any(s => s.Schedule?.ScheduleId == item.Id)
+            ? " A sessão desta rotina em andamento continua até o horário previsto."
+            : "";
+
+    private void OnScheduledSessionStarted(object? sender, ScheduledSessionStartedEventArgs e) => _dispatcher.BeginInvoke(() =>
+    {
+        var session = e.Session;
+        var text = $"{session.ProfileName}: {session.Rules.Rules.Count} programa(s) bloqueado(s) até {session.EndsAtUtc.ToLocalTime():HH:mm}.";
+        AddActivity($"Rotina iniciada. {text}");
+        NotificationRequested?.Invoke(this, new NotificationEventArgs("Rotina de foco iniciada", text));
+    });
+
+    private void RefreshSchedules()
+    {
+        var now = _time.GetUtcNow();
+        _lastScheduleRefreshMinute = now.ToUnixTimeSeconds() / 60;
+        Schedules.Clear();
+
+        if (SelectedProfile is { } profile)
+        {
+            try
+            {
+                foreach (var schedule in _schedules.GetForProfile(profile.Id))
+                {
+                    Schedules.Add(new ScheduleItem(schedule, now, _time.LocalTimeZone));
+                }
+            }
+            catch (StorageException ex)
+            {
+                ReportStorageError(ex);
+            }
+        }
+
+        OnPropertyChanged(nameof(HasSchedules));
     }
 
     // ---------- Sessões ----------
@@ -555,10 +695,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _ => $"Sessão ativa até {session.EndsAtUtc.ToLocalTime():HH:mm}. Alterações neste perfil valem a partir da próxima sessão.",
         };
 
+        RefreshSchedules();
+
         OnPropertyChanged(nameof(SelectedProfileName));
         OnPropertyChanged(nameof(TrayStartLabel));
         StartSessionCommand.NotifyCanExecuteChanged();
         RemoveRuleCommand.NotifyCanExecuteChanged();
+        EditScheduleCommand.NotifyCanExecuteChanged();
+        ToggleScheduleCommand.NotifyCanExecuteChanged();
+        DeleteScheduleCommand.NotifyCanExecuteChanged();
     }
 
     private void RefreshCountdown()
@@ -571,6 +716,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         IsUsingFallbackPolling = _focus.IsUsingFallbackPolling;
         OnPropertyChanged(nameof(TrayStatusText));
+
+        // "Próxima: …" e "Em andamento até …" mudam com o tempo.
+        if (now.ToUnixTimeSeconds() / 60 != _lastScheduleRefreshMinute)
+        {
+            RefreshSchedules();
+        }
     }
 
     private void AddActivity(string message)
@@ -615,12 +766,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _ => error.ToString(),
     };
 
+    private static string Describe(ScheduleError error) => error switch
+    {
+        ScheduleError.NotFound => "A rotina não existe mais.",
+        ScheduleError.ProfileNotFound => "O perfil não existe mais.",
+        ScheduleError.NoDays => "Marque pelo menos um dia.",
+        ScheduleError.InvalidTimes => "O início e o fim precisam ser diferentes.",
+        ScheduleError.BlockedByStrictSession =>
+            "Há uma sessão rigorosa ativa neste perfil: editar, desativar ou excluir rotinas fica bloqueado até o fim. Criar novas rotinas continua permitido.",
+        _ => error.ToString(),
+    };
+
     private static string Describe(StartSessionError error) => error switch
     {
         StartSessionError.ProfileNotFound => "O perfil não existe mais.",
         StartSessionError.NoRules => "Adicione pelo menos um programa ao perfil.",
         StartSessionError.InvalidDuration => $"A duração deve estar entre {MinDurationMinutes} e {MaxDurationMinutes} minutos.",
-        StartSessionError.AlreadyActive => "Este perfil já tem uma sessão ativa.",
+        StartSessionError.AlreadyActive => "Este perfil já tem uma sessão ativa (manual ou de rotina).",
         _ => error.ToString(),
     };
 
@@ -651,5 +813,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _focus.ProcessBlocked -= OnProcessBlocked;
         _focus.SessionEnded -= OnSessionEnded;
         _profiles.ProfilesChanged -= OnStateChanged;
+        _schedules.SchedulesChanged -= OnStateChanged;
+        _runner.ScheduledSessionStarted -= OnScheduledSessionStarted;
     }
 }

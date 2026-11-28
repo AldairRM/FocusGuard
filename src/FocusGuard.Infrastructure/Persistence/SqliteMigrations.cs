@@ -60,6 +60,29 @@ internal static class SqliteMigrations
                 ('6f1c2a4e-0b8d-4c55-9a51-3d2e7f9b1a02', 'Estudos', 0, 2, CAST(strftime('%s', 'now') AS INTEGER) * 1000),
                 ('6f1c2a4e-0b8d-4c55-9a51-3d2e7f9b1a03', 'Hora de dormir', 0, 3, CAST(strftime('%s', 'now') AS INTEGER) * 1000);
             """),
+
+        new(2, "Rotinas semanais", """
+            -- Dias como bitmask (bit = DayOfWeek, domingo = 0); horários locais em minutos desde 00:00.
+            CREATE TABLE schedules (
+                id              TEXT    NOT NULL PRIMARY KEY,
+                profile_id      TEXT    NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+                days            INTEGER NOT NULL,
+                start_minute    INTEGER NOT NULL CHECK (start_minute BETWEEN 0 AND 1439),
+                end_minute      INTEGER NOT NULL CHECK (end_minute BETWEEN 0 AND 1439),
+                is_enabled      INTEGER NOT NULL DEFAULT 1,
+                created_at_utc  INTEGER NOT NULL
+            );
+
+            CREATE INDEX ix_schedules_profile ON schedules (profile_id);
+
+            -- Sessões de rotina (kind = 1): rotina e início da ocorrência. Sem chave estrangeira para
+            -- preservar o histórico se a rotina for excluída.
+            ALTER TABLE focus_sessions ADD COLUMN schedule_id TEXT NULL;
+            ALTER TABLE focus_sessions ADD COLUMN occurrence_start_utc INTEGER NULL;
+
+            CREATE INDEX ix_focus_sessions_occurrence
+                ON focus_sessions (schedule_id, occurrence_start_utc) WHERE schedule_id IS NOT NULL;
+            """),
     ];
 
     public static int LatestVersion => All[^1].Version;

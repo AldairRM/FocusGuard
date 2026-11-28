@@ -23,6 +23,12 @@ public enum StartSessionError
     NoRules,
     InvalidDuration,
     AlreadyActive,
+
+    /// <summary>A ocorrência da rotina já teve uma sessão (concluída ou encerrada antes do fim).</summary>
+    OccurrenceAlreadyHandled,
+
+    /// <summary>A ocorrência da rotina não está em andamento.</summary>
+    OccurrenceNotActive,
 }
 
 public sealed record StartSessionResult(StartSessionError Error, FocusSession? Session = null)

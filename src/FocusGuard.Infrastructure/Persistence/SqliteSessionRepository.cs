@@ -9,6 +9,9 @@ namespace FocusGuard.Infrastructure.Persistence;
 
 public sealed class SqliteSessionRepository(SqliteDatabase database, ILogger<SqliteSessionRepository> logger) : ISessionRepository
 {
+    private const int KindTimer = 0;
+    private const int KindSchedule = 1;
+
     public void Add(FocusSession session) => SqliteDatabase.Run(() =>
     {
         using var connection = database.Open();
@@ -18,8 +21,10 @@ public sealed class SqliteSessionRepository(SqliteDatabase database, ILogger<Sql
         {
             command.Transaction = transaction;
             command.CommandText = """
-                INSERT INTO focus_sessions (id, profile_id, profile_name, kind, started_at_utc, ends_at_utc, unlock_level, password_hash)
-                VALUES ($id, (SELECT id FROM profiles WHERE id = $profileId), $profileName, 0, $start, $end, $level, $hash);
+                INSERT INTO focus_sessions
+                    (id, profile_id, profile_name, kind, started_at_utc, ends_at_utc, unlock_level, password_hash, schedule_id, occurrence_start_utc)
+                VALUES
+                    ($id, (SELECT id FROM profiles WHERE id = $profileId), $profileName, $kind, $start, $end, $level, $hash, $scheduleId, $occurrence);
                 """;
             command.Parameters.AddValue("$id", ToDb(session.Id));
             command.Parameters.AddValue("$profileId", ToDb(session.ProfileId));
@@ -28,6 +33,9 @@ public sealed class SqliteSessionRepository(SqliteDatabase database, ILogger<Sql
             command.Parameters.AddValue("$end", ToDb(session.EndsAtUtc));
             command.Parameters.AddValue("$level", (int)session.UnlockPolicy.Level);
             command.Parameters.AddValue("$hash", session.UnlockPolicy.Password?.Encoded);
+            command.Parameters.AddValue("$kind", session.IsScheduled ? KindSchedule : KindTimer);
+            command.Parameters.AddValue("$scheduleId", session.Schedule is { } origin ? ToDb(origin.ScheduleId) : null);
+            command.Parameters.AddValue("$occurrence", session.Schedule is { } o ? ToDb(o.OccurrenceStartUtc) : null);
             command.ExecuteNonQuery();
         }
 
@@ -87,7 +95,7 @@ public sealed class SqliteSessionRepository(SqliteDatabase database, ILogger<Sql
         using (var command = connection.CreateCommand())
         {
             command.CommandText = """
-                SELECT id, profile_id, profile_name, started_at_utc, ends_at_utc, unlock_level, password_hash
+                SELECT id, profile_id, profile_name, started_at_utc, ends_at_utc, unlock_level, password_hash, schedule_id, occurrence_start_utc
                 FROM focus_sessions
                 WHERE ended_at_utc IS NULL
                 ORDER BY started_at_utc;
@@ -105,9 +113,10 @@ public sealed class SqliteSessionRepository(SqliteDatabase database, ILogger<Sql
                         ReadTime(reader, 3),
                         ReadTime(reader, 4),
                         rulesBySession.GetValueOrDefault(id) ?? [],
-                        ReadPolicy(reader.GetInt64(5), ReadNullableString(reader, 6))));
+                        ReadPolicy(reader.GetInt64(5), ReadNullableString(reader, 6)),
+                        reader.IsDBNull(7) || reader.IsDBNull(8) ? null : new ScheduleOrigin(ReadGuid(reader, 7), ReadTime(reader, 8))));
                 }
-                catch (ArgumentException ex)
+                catch (Exception ex) when (ex is ArgumentException or FormatException)
                 {
                     logger.LogWarning(ex, "Sessão {SessionId} persistida com dados inválidos foi ignorada.", id);
                 }
@@ -126,5 +135,15 @@ public sealed class SqliteSessionRepository(SqliteDatabase database, ILogger<Sql
         command.Parameters.AddValue("$endedAt", ToDb(endedAtUtc));
         command.Parameters.AddValue("$reason", (int)reason);
         return command.ExecuteNonQuery();
+    });
+
+    public bool HasSessionForOccurrence(Guid scheduleId, DateTimeOffset occurrenceStartUtc) => SqliteDatabase.Run(() =>
+    {
+        using var connection = database.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT EXISTS (SELECT 1 FROM focus_sessions WHERE schedule_id = $scheduleId AND occurrence_start_utc = $occurrence);";
+        command.Parameters.AddValue("$scheduleId", ToDb(scheduleId));
+        command.Parameters.AddValue("$occurrence", ToDb(occurrenceStartUtc));
+        return Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) == 1;
     });
 }

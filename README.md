@@ -3,10 +3,10 @@
 Bloqueador local de programas (e, futuramente, sites) para Windows 10/11, voltado à produtividade
 pessoal. Funciona offline, sem conta, sem telemetria e sem servidor externo.
 
-> **Estado atual: Etapa 2 — perfis, persistência e níveis de desbloqueio.**
+> **Estado atual: Etapa 2.5 — perfis, persistência, níveis de desbloqueio e rotinas semanais.**
 > O motor roda dentro do aplicativo desktop. Perfis e sessões ficam salvos e a sessão é retomada
-> ao reabrir o FocusGuard, mas **enquanto ele estiver fechado não há bloqueio** (serviço do Windows
-> chega na Etapa 4). Fechar a janela apenas a oculta na bandeja. Veja [docs/PROGRESS.md](docs/PROGRESS.md).
+> ao reabrir o FocusGuard, mas **enquanto ele estiver fechado não há bloqueio nem rotinas** (serviço do
+> Windows chega na Etapa 4). Fechar a janela apenas a oculta na bandeja. Veja [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## Requisitos
 
@@ -39,7 +39,7 @@ Opção `--minimized` inicia apenas na bandeja. Uma segunda execução reabre o 
 
 | Item | Local |
 |---|---|
-| Banco SQLite (perfis, regras, sessões) | `%LOCALAPPDATA%\FocusGuard\focusguard.db` |
+| Banco SQLite (perfis, regras, rotinas, sessões) | `%LOCALAPPDATA%\FocusGuard\focusguard.db` |
 | Logs (rotação: 1 MB × 6 arquivos) | `%LOCALAPPDATA%\FocusGuard\logs\focusguard.log` |
 
 Para testes isolados, defina `FOCUSGUARD_DATA_DIR` com um caminho absoluto antes de abrir o app.
@@ -60,6 +60,15 @@ Senhas são guardadas apenas como hash PBKDF2-SHA256 com salt; nada sai do compu
    simultâneas; um programa fica bloqueado enquanto qualquer sessão que o inclua estiver ativa.
 5. Durante a sessão, editar o perfil só vale para a próxima sessão (a sessão usa uma cópia das
    regras do início).
+6. **Rotinas**: em **+ Nova rotina…**, marque os dias e o horário (ex.: Qui e Sex, 09:00–18:00). Nesses
+   horários o FocusGuard inicia sozinho uma sessão do perfil até o fim da rotina, com o nível de
+   desbloqueio do perfil.
+   - Fim antes do início (22:00–06:00) = termina no dia seguinte.
+   - Abrir o app no meio da rotina bloqueia o restante; encerrar antes do fim não recomeça a
+     mesma ocorrência (só a próxima).
+   - Se o perfil já tem uma sessão manual, a rotina assume quando ela terminar.
+   - Com sessão **Rigorosa** ativa, rotinas do perfil não podem ser editadas, desativadas ou
+     excluídas (criar novas é permitido).
 
 Para testar sem arriscar dados, use o executável descartável
 `tests\FocusGuard.TestTarget\bin\Debug\net9.0\FocusGuard.TestTarget.exe` (gerado pelo `dotnet build`).
@@ -84,7 +93,8 @@ Roteiro completo em [docs/MANUAL_TESTS.md](docs/MANUAL_TESTS.md).
   Sem privilégio de administrador, o WMI verifica novos processos a cada ~1 s.
 - Programas executados como administrador não podem ser encerrados por um FocusGuard sem elevação
   (o app avisa e não fica tentando em laço).
-- Com o FocusGuard fechado não há bloqueio, e ele não inicia sozinho com o Windows (Etapas 4/6).
+- Com o FocusGuard fechado não há bloqueio e as rotinas não começam; ele não inicia sozinho com o
+  Windows (Etapas 4/6). Deixe-o minimizado na bandeja para as rotinas funcionarem.
 - Atalhos de internet (`.url`, como jogos da Steam) e apps da Microsoft Store ainda não são suportados.
 - Processos filhos que sobrevivem ao programa principal não são encerrados.
 - Executáveis essenciais (pasta do Windows, Explorer, Gerenciador de Tarefas, terminais, o próprio
@@ -103,8 +113,8 @@ Por decisão do usuário, o projeto compila em `net9.0`. O TFM está centralizad
 
 ```text
 src/
-  FocusGuard.Domain/          Regras puras: caminhos, regras, perfis, sessões, níveis, hash de senha
-  FocusGuard.Application/     BlockingEngine, FocusService, ProfileService, portas (interfaces)
+  FocusGuard.Domain/          Regras puras: caminhos, regras, perfis, rotinas, sessões, níveis, hash de senha
+  FocusGuard.Application/     BlockingEngine, FocusService, ProfileService, ScheduleService/Runner, portas
   FocusGuard.Infrastructure/  WMI, Win32, atalhos .lnk, SQLite (migrações), log em arquivo
   FocusGuard.Desktop/         WPF + MVVM, diálogos, ícone na bandeja (executável FocusGuard.exe)
 tests/

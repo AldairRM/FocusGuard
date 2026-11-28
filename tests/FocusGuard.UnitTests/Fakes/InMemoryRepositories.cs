@@ -2,6 +2,7 @@ using FocusGuard.Application.Blocking;
 using FocusGuard.Application.Persistence;
 using FocusGuard.Domain.Applications;
 using FocusGuard.Domain.Profiles;
+using FocusGuard.Domain.Schedules;
 using FocusGuard.Domain.Sessions;
 
 namespace FocusGuard.UnitTests.Fakes;
@@ -67,6 +68,9 @@ internal sealed class InMemorySessionRepository : ISessionRepository
         }
     }
 
+    public bool HasSessionForOccurrence(Guid scheduleId, DateTimeOffset occurrenceStartUtc) =>
+        _sessions.Values.Any(s => s.Schedule is { } origin && origin.ScheduleId == scheduleId && origin.OccurrenceStartUtc == occurrenceStartUtc);
+
     private void ThrowIfFailing()
     {
         if (FailWrites)
@@ -74,4 +78,19 @@ internal sealed class InMemorySessionRepository : ISessionRepository
             throw new StorageException("falha simulada");
         }
     }
+}
+
+internal sealed class InMemoryScheduleRepository : IScheduleRepository
+{
+    private readonly List<Schedule> _schedules = [];
+
+    public IReadOnlyList<Schedule> GetAll() => [.. _schedules];
+
+    public Schedule? Find(Guid scheduleId) => _schedules.Find(s => s.Id == scheduleId);
+
+    public void Add(Schedule schedule) => _schedules.Add(schedule);
+
+    public void Update(Schedule schedule) => _schedules[_schedules.FindIndex(s => s.Id == schedule.Id)] = schedule;
+
+    public bool Delete(Guid scheduleId) => _schedules.RemoveAll(s => s.Id == scheduleId) > 0;
 }

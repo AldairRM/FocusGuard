@@ -1,5 +1,6 @@
 using FocusGuard.Domain.Applications;
 using FocusGuard.Domain.Profiles;
+using FocusGuard.Domain.Schedules;
 
 namespace FocusGuard.Domain.Sessions;
 
@@ -11,6 +12,9 @@ public sealed class FocusSession
 {
     public static readonly TimeSpan MaxTimerDuration = TimeSpan.FromHours(24);
 
+    /// <summary>Limite de qualquer sessão: rotinas de quase 24 h podem ganhar 1 h no horário de verão.</summary>
+    public static readonly TimeSpan MaxSessionDuration = TimeSpan.FromHours(25);
+
     private FocusSession(
         Guid id,
         Guid profileId,
@@ -18,7 +22,8 @@ public sealed class FocusSession
         DateTimeOffset startedAtUtc,
         DateTimeOffset endsAtUtc,
         ApplicationRuleSet rules,
-        UnlockPolicy unlockPolicy)
+        UnlockPolicy unlockPolicy,
+        ScheduleOrigin? schedule)
     {
         Id = id;
         ProfileId = profileId;
@@ -27,6 +32,7 @@ public sealed class FocusSession
         EndsAtUtc = endsAtUtc;
         Rules = rules;
         UnlockPolicy = unlockPolicy;
+        Schedule = schedule;
     }
 
     public Guid Id { get; }
@@ -46,6 +52,11 @@ public sealed class FocusSession
 
     public UnlockPolicy UnlockPolicy { get; }
 
+    /// <summary>Rotina e ocorrência que iniciaram a sessão; <c>null</c> para o temporizador manual.</summary>
+    public ScheduleOrigin? Schedule { get; }
+
+    public bool IsScheduled => Schedule is not null;
+
     public static FocusSession StartTimer(Profile profile, TimeSpan duration, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(profile);
@@ -57,7 +68,32 @@ public sealed class FocusSession
         }
 
         var startedAtUtc = now.ToUniversalTime();
-        return Create(Guid.NewGuid(), profile.Id, profile.Name, startedAtUtc, startedAtUtc + duration, profile.ApplicationRules, profile.UnlockPolicy);
+        return Create(Guid.NewGuid(), profile.Id, profile.Name, startedAtUtc, startedAtUtc + duration, profile.ApplicationRules, profile.UnlockPolicy, schedule: null);
+    }
+
+    /// <summary>
+    /// Sessão de uma rotina: começa agora (o app pode ter sido aberto no meio da rotina) e termina no
+    /// fim da ocorrência.
+    /// </summary>
+    public static FocusSession StartScheduled(Profile profile, Guid scheduleId, ScheduleOccurrence occurrence, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+
+        var startedAtUtc = now.ToUniversalTime();
+        if (!occurrence.Contains(startedAtUtc) || occurrence.EndUtc - occurrence.StartUtc > MaxSessionDuration)
+        {
+            throw new ArgumentOutOfRangeException(nameof(occurrence), occurrence, "A ocorrência da rotina não está em andamento.");
+        }
+
+        return Create(
+            Guid.NewGuid(),
+            profile.Id,
+            profile.Name,
+            startedAtUtc,
+            occurrence.EndUtc,
+            profile.ApplicationRules,
+            profile.UnlockPolicy,
+            new ScheduleOrigin(scheduleId, occurrence.StartUtc));
     }
 
     /// <summary>Reconstrói uma sessão persistida (por exemplo, após reiniciar o computador).</summary>
@@ -68,19 +104,20 @@ public sealed class FocusSession
         DateTimeOffset startedAtUtc,
         DateTimeOffset endsAtUtc,
         IEnumerable<ApplicationRule> rules,
-        UnlockPolicy unlockPolicy)
+        UnlockPolicy unlockPolicy,
+        ScheduleOrigin? schedule = null)
     {
         if (id == Guid.Empty)
         {
             throw new ArgumentException("O ID da sessão não pode ser vazio.", nameof(id));
         }
 
-        if (endsAtUtc <= startedAtUtc || endsAtUtc - startedAtUtc > MaxTimerDuration)
+        if (endsAtUtc <= startedAtUtc || endsAtUtc - startedAtUtc > MaxSessionDuration)
         {
             throw new ArgumentOutOfRangeException(nameof(endsAtUtc), endsAtUtc, "Intervalo de sessão inválido.");
         }
 
-        return Create(id, profileId, profileName, startedAtUtc.ToUniversalTime(), endsAtUtc.ToUniversalTime(), rules, unlockPolicy);
+        return Create(id, profileId, profileName, startedAtUtc.ToUniversalTime(), endsAtUtc.ToUniversalTime(), rules, unlockPolicy, schedule);
     }
 
     private static FocusSession Create(
@@ -90,7 +127,8 @@ public sealed class FocusSession
         DateTimeOffset startedAtUtc,
         DateTimeOffset endsAtUtc,
         IEnumerable<ApplicationRule> rules,
-        UnlockPolicy unlockPolicy)
+        UnlockPolicy unlockPolicy,
+        ScheduleOrigin? schedule)
     {
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(unlockPolicy);
@@ -101,7 +139,7 @@ public sealed class FocusSession
             throw new ArgumentException("A sessão precisa de pelo menos um programa bloqueado.", nameof(rules));
         }
 
-        return new FocusSession(id, profileId, string.IsNullOrWhiteSpace(profileName) ? "Perfil" : profileName, startedAtUtc, endsAtUtc, ruleSet, unlockPolicy);
+        return new FocusSession(id, profileId, string.IsNullOrWhiteSpace(profileName) ? "Perfil" : profileName, startedAtUtc, endsAtUtc, ruleSet, unlockPolicy, schedule);
     }
 
     public bool IsExpiredAt(DateTimeOffset now) => now >= EndsAtUtc;
@@ -124,6 +162,9 @@ public sealed class FocusSession
         }
 
         var start = now.ToUniversalTime();
-        return new FocusSession(Id, ProfileId, ProfileName, start, start + Duration, Rules, UnlockPolicy);
+        return new FocusSession(Id, ProfileId, ProfileName, start, start + Duration, Rules, UnlockPolicy, Schedule);
     }
 }
+
+/// <summary>Identifica a ocorrência de rotina que originou uma sessão.</summary>
+public sealed record ScheduleOrigin(Guid ScheduleId, DateTimeOffset OccurrenceStartUtc);

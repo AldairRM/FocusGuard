@@ -1,0 +1,47 @@
+<Window x:Class="FocusGuard.Desktop.Views.ScheduleDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Rotina"
+        Width="500" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner" Background="{StaticResource WindowBackground}"
+        FontFamily="Segoe UI" FontSize="14" Foreground="{StaticResource TextPrimary}"
+        FocusManager.FocusedElement="{Binding ElementName=StartBox}">
+  <StackPanel Margin="20">
+    <TextBlock x:Name="Heading" Style="{StaticResource SectionTitle}" TextWrapping="Wrap" />
+    <TextBlock Style="{StaticResource Caption}" Margin="0,0,0,12" TextWrapping="Wrap"
+               Text="Nos dias marcados, os programas do perfil ficam bloqueados nesse horário, com o nível de desbloqueio do perfil. Funciona enquanto o FocusGuard estiver aberto (inclusive minimizado na bandeja)." />
+
+    <TextBlock Text="Dias" FontWeight="SemiBold" Margin="0,0,0,6" />
+    <WrapPanel x:Name="DaysPanel" Margin="0,0,0,6" AutomationProperties.Name="Dias da semana" />
+    <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+      <Button Content="Dias úteis" Style="{StaticResource ChipButton}" Click="OnWeekdays" />
+      <Button Content="Fins de semana" Style="{StaticResource ChipButton}" Click="OnWeekend" />
+      <Button Content="Todos" Style="{StaticResource ChipButton}" Click="OnAllDays" />
+    </StackPanel>
+
+    <StackPanel Orientation="Horizontal">
+      <StackPanel Margin="0,0,16,0">
+        <Label Content="_Início" Target="{Binding ElementName=StartBox}" Padding="0" Margin="0,0,0,4" />
+        <TextBox x:Name="StartBox" Width="90" Padding="6,5" MaxLength="5" TextChanged="OnTimeChanged"
+                 AutomationProperties.Name="Horário de início (HH:mm)" />
+      </StackPanel>
+      <StackPanel>
+        <Label Content="_Fim" Target="{Binding ElementName=EndBox}" Padding="0" Margin="0,0,0,4" />
+        <TextBox x:Name="EndBox" Width="90" Padding="6,5" MaxLength="5" TextChanged="OnTimeChanged"
+                 AutomationProperties.Name="Horário de fim (HH:mm)" />
+      </StackPanel>
+    </StackPanel>
+    <TextBlock x:Name="IntervalHint" Style="{StaticResource Caption}" Margin="0,8,0,0" TextWrapping="Wrap"
+               Text="Formato 24 h, por exemplo 09:00 e 18:00. Se o fim for antes do início (22:00–06:00), a rotina termina no dia seguinte." />
+
+    <CheckBox x:Name="EnabledBox" Content="Rotina ativa" Margin="0,14,0,0" IsChecked="True" />
+
+    <TextBlock x:Name="ErrorText" Foreground="{StaticResource Danger}" TextWrapping="Wrap" Margin="0,10,0,0"
+               Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive" />
+
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+      <Button Content="Salvar" IsDefault="True" Style="{StaticResource PrimaryButton}" MinWidth="90" Click="OnSave" />
+      <Button Content="Cancelar" IsCancel="True" Style="{StaticResource SecondaryButton}" MinWidth="90" Margin="8,0,0,0" />
+    </StackPanel>
+  </StackPanel>
+</Window>

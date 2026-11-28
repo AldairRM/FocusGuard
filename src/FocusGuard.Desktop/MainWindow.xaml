@@ -9,7 +9,7 @@
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
         Title="FocusGuard"
         Icon="Assets/focusguard.ico"
-        Width="1200" Height="740" MinWidth="1020" MinHeight="600"
+        Width="1200" Height="820" MinWidth="1020" MinHeight="660"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource WindowBackground}"
         FontFamily="Segoe UI" FontSize="14"
@@ -81,8 +81,8 @@
     <Border Grid.Row="1" Background="{StaticResource WarningSoft}" BorderBrush="{StaticResource WarningBorder}"
             BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,0,0,16">
       <TextBlock TextWrapping="Wrap" Foreground="{StaticResource WarningText}" FontSize="13">
-        <Run FontWeight="SemiBold" Text="Protótipo (Etapa 2):" />
-        <Run Text="perfis e sessões ficam salvos neste computador e a sessão é retomada ao reabrir o FocusGuard, sem reiniciar a contagem. Fechar a janela apenas a oculta na bandeja. Enquanto o FocusGuard estiver fechado, não há bloqueio." />
+        <Run FontWeight="SemiBold" Text="Protótipo (Etapa 2 + rotinas):" />
+        <Run Text="perfis e sessões ficam salvos neste computador e a sessão é retomada ao reabrir o FocusGuard, sem reiniciar a contagem. Rotinas só iniciam com o FocusGuard aberto (a janela pode ficar oculta na bandeja). Enquanto ele estiver fechado, não há bloqueio." />
       </TextBlock>
     </Border>
 
@@ -159,6 +159,62 @@
                 </TextBlock>
                 <TextBlock Text="{Binding SelectedLevelDescription}" Style="{StaticResource Caption}" />
               </StackPanel>
+            </DockPanel>
+          </Border>
+
+          <!-- Rotinas -->
+          <Border DockPanel.Dock="Top" Background="{StaticResource WindowBackground}" CornerRadius="6" Padding="12,10" Margin="0,0,0,12">
+            <DockPanel>
+              <DockPanel DockPanel.Dock="Top">
+                <Button DockPanel.Dock="Right" Content="+ Nova rotina…" Style="{StaticResource SecondaryButton}" Padding="12,6"
+                        VerticalAlignment="Center" Margin="12,0,0,0" Command="{Binding NewScheduleCommand}"
+                        ToolTip="Bloquear automaticamente em dias e horários da semana" />
+                <StackPanel>
+                  <TextBlock Text="Rotinas" FontWeight="SemiBold" />
+                  <TextBlock Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis"
+                             Text="Bloqueio automático em dias e horários da semana." />
+                </StackPanel>
+              </DockPanel>
+              <ScrollViewer MaxHeight="112" VerticalScrollBarVisibility="Auto" Margin="0,8,0,0"
+                            Visibility="{Binding HasSchedules, Converter={StaticResource BoolToVisibility}}">
+                <ItemsControl ItemsSource="{Binding Schedules}" AutomationProperties.Name="Rotinas do perfil">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="{x:Type vm:ScheduleItem}">
+                      <Border Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1"
+                              CornerRadius="6" Padding="10,4" Margin="0,0,0,4" AutomationProperties.Name="{Binding AccessibleName}">
+                        <DockPanel>
+                          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Content="Editar" Style="{StaticResource SecondaryButton}" Padding="8,3" FontSize="12"
+                                    Command="{Binding DataContext.EditScheduleCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                    CommandParameter="{Binding}" AutomationProperties.Name="{Binding AccessibleName, StringFormat=Editar {0}}" />
+                            <Button Content="{Binding ToggleText}" Style="{StaticResource SecondaryButton}" Padding="8,3" FontSize="12" Margin="6,0,0,0"
+                                    Command="{Binding DataContext.ToggleScheduleCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                    CommandParameter="{Binding}" />
+                            <Button Content="Excluir" Style="{StaticResource SecondaryButton}" Padding="8,3" FontSize="12" Margin="6,0,0,0"
+                                    Command="{Binding DataContext.DeleteScheduleCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                    CommandParameter="{Binding}" AutomationProperties.Name="{Binding AccessibleName, StringFormat=Excluir {0}}" />
+                          </StackPanel>
+                          <TextBlock TextWrapping="Wrap" VerticalAlignment="Center">
+                            <TextBlock.Style>
+                              <Style TargetType="TextBlock">
+                                <Style.Triggers>
+                                  <DataTrigger Binding="{Binding IsEnabled}" Value="False">
+                                    <Setter Property="Opacity" Value="0.55" />
+                                  </DataTrigger>
+                                </Style.Triggers>
+                              </Style>
+                            </TextBlock.Style>
+                            <Run Text="{Binding DaysText, Mode=OneWay}" FontWeight="SemiBold" />
+                            <Run Text="·" />
+                            <Run Text="{Binding IntervalText, Mode=OneWay}" />
+                            <Run Text="{Binding StatusText, Mode=OneWay, StringFormat=— {0}}" FontSize="12" Foreground="{StaticResource TextSecondary}" />
+                          </TextBlock>
+                        </DockPanel>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
             </DockPanel>
           </Border>
 

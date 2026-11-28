@@ -9,12 +9,12 @@ Desktop (WPF) ──► Infrastructure (Windows, SQLite, log) ──► Applicat
 
 | Projeto | Responsabilidade | Depende de |
 |---|---|---|
-| `FocusGuard.Domain` (`net9.0`) | Regras puras: `ExecutablePath`, `ApplicationRule(Set)`, `ProtectedExecutables`, `Profile`, `FocusSession` (snapshot), `UnlockPolicy`/`UnlockLevel`, `PasswordHash` (PBKDF2). Sem WPF, SQLite ou APIs do Windows. | — |
-| `FocusGuard.Application` (`net9.0`) | `BlockingEngine` (várias sessões), `FocusService` (sessões e desbloqueio), `ProfileService` (perfis/regras), `RuleRegistrationService`; portas `IProcessMonitor`, `IProcessController`, `IExecutableResolver`, `IProfileRepository`, `ISessionRepository`. | Domain, Logging.Abstractions |
+| `FocusGuard.Domain` (`net9.0`) | Regras puras: `ExecutablePath`, `ApplicationRule(Set)`, `ProtectedExecutables`, `Profile`, `Schedule` (rotina semanal, ocorrências em UTC), `FocusSession` (snapshot), `UnlockPolicy`/`UnlockLevel`, `PasswordHash` (PBKDF2). Sem WPF, SQLite ou APIs do Windows. | — |
+| `FocusGuard.Application` (`net9.0`) | `BlockingEngine` (várias sessões), `FocusService` (sessões e desbloqueio), `ProfileService` (perfis/regras), `ScheduleService` (rotinas), `ScheduleRunner` (inicia sessões de rotina), `RuleRegistrationService`; portas `IProcessMonitor`, `IProcessController`, `IExecutableResolver`, `IProfileRepository`, `ISessionRepository`, `IScheduleRepository`. | Domain, Logging.Abstractions |
 | `FocusGuard.Infrastructure` (`net9.0-windows`) | `WmiProcessMonitor`, `WindowsProcessController` (Win32), `WindowsExecutableResolver` (COM ShellLink), `SqliteDatabase` + repositórios, `FileLoggerProvider`, `FocusGuardPaths`; `AddFocusGuardEngine()` para DI. | Application, System.Management, Microsoft.Data.Sqlite |
 | `FocusGuard.Desktop` (`net9.0-windows`, WPF) | View models (CommunityToolkit.Mvvm), janela, diálogos, bandeja (Hardcodet.NotifyIcon.Wpf), instância única. | Infrastructure |
 
-O motor (`BlockingEngine` + `FocusService` + `ProfileService`) não conhece a UI: na Etapa 1–2 roda
+O motor (`BlockingEngine` + `FocusService` + `ProfileService` + `ScheduleService`/`ScheduleRunner`) não conhece a UI: na Etapa 1–2 roda
 no processo desktop; na Etapa 4 a mesma composição (`AddFocusGuardEngine`) será hospedada no
 Worker (Windows Service) e o desktop passará a falar com ele via Named Pipes.
 
@@ -62,6 +62,35 @@ frequência no motor.
   Alterar o relógio do Windows exige privilégio de administrador, que de qualquer forma contorna o
   bloqueio (limitação documentada).
 
+## Rotinas semanais (Etapa 2.5)
+
+- `Schedule`: perfil, dias (`WeekDays`, bit = `DayOfWeek`), início e fim em **hora local** (minutos
+  inteiros), ativa/desativada. Fim < início = termina no dia seguinte; a ocorrência pertence ao dia
+  em que começa.
+- Ocorrências são calculadas em UTC com o fuso de `TimeProvider.LocalTimeZone`:
+  - horário inexistente (adiantamento do horário de verão) avança até o primeiro minuto válido;
+  - horário ambíguo (atraso) usa a primeira ocorrência;
+  - a duração real segue o relógio (pode ter 1 h a mais/menos). Por isso `FocusSession` aceita até
+    25 h (`MaxSessionDuration`); o temporizador manual continua limitado a 24 h.
+- `ScheduleRunner` (iniciado depois de `RestoreSessions`):
+  - para cada rotina ativa com ocorrência em andamento, chama `FocusService.StartScheduledSession`;
+  - um timer aponta para o próximo início, no máximo 1 min depois (cobre suspensão, mudança de
+    relógio ou fuso);
+  - mudanças em rotinas/perfis e o fim de qualquer sessão disparam nova verificação.
+- `FocusService.StartScheduledSession` é a autoridade:
+  - uma sessão por perfil (serializado com o início manual por `_startGate`);
+  - **no máximo uma sessão por ocorrência**: `focus_sessions` guarda `schedule_id` e
+    `occurrence_start_utc`, então encerrar antes do fim (respeitando o nível) não recomeça a mesma
+    ocorrência, nem após reiniciar;
+  - a sessão começa "agora" (o app pode abrir no meio da rotina) e termina no fim da ocorrência,
+    com snapshot do perfil.
+- Sessão manual ativa no início da rotina: a rotina é pulada até ela terminar (o `SessionEnded`
+  reavalia) e então cobre o restante. Rotinas de perfis diferentes combinam bloqueios como sessões
+  simultâneas.
+- `ScheduleService`: criar é sempre permitido; editar, desativar e excluir são recusados com sessão
+  rigorosa ativa do perfil. Mudanças valem para as próximas ocorrências (a sessão em andamento usa o
+  snapshot).
+
 ## Níveis de desbloqueio (validados no `FocusService`, não na UI)
 
 `BlockingEngine.End` é `internal`: a UI só consegue encerrar uma sessão por
@@ -89,7 +118,7 @@ bloqueados.
 - Recuperação: se o arquivo não abre, o app oferece movê-lo para `focusguard.db.corrompido-<data>`
   e criar um novo (nada é apagado).
 
-Esquema v1:
+Esquema (v1 + v2):
 
 | Tabela | Conteúdo |
 |---|---|
@@ -97,8 +126,10 @@ Esquema v1:
 | `application_rules` | regras por perfil; índice único `(profile_id, executable_path COLLATE NOCASE)`. |
 | `focus_sessions` | snapshot: nome do perfil, início/fim UTC, nível e hash da senha, fim real e motivo. `profile_id` vira NULL se o perfil for excluído (histórico preservado). |
 | `session_application_rules` | regras copiadas no início da sessão. |
+| `schedules` (v2) | rotinas: perfil (exclusão em cascata), `days` (bitmask), `start_minute`/`end_minute` locais, `is_enabled`. |
+| `focus_sessions` (v2) | + `schedule_id`, `occurrence_start_utc` (sem FK, preserva histórico); `kind` = 1 para rotina. |
 
-`WebsiteRule` e `Schedule` entram em migrações das Etapas 3 e 5. Dados ilegíveis são tratados de
+`WebsiteRule` entra em migração da Etapa 3. Dados ilegíveis são tratados de
 forma conservadora: nível desconhecido ou hash de senha corrompido → sessão tratada como Rigorosa
 (não encerra antes, mas expira normalmente).
 
@@ -138,4 +169,6 @@ registrados (`PasswordHash.ToString()` devolve só o nome do algoritmo).
 | Sessões simultâneas = uma por perfil | Combina bloqueios; encerrar uma não libera regras de outra. |
 | Repositórios síncronos | Operações locais curtas; simplifica o motor orientado a eventos. A Etapa 4 (pipes) será assíncrona na borda. |
 | Log em arquivo próprio (sem Serilog) | Requisito simples (rotação por tamanho) sem nova dependência. |
+| Rotina = sessão com origem (rotina + ocorrência) | Reaproveita motor, snapshot, níveis e restauração; a origem impede reinício da ocorrência. |
+| Horários de rotina em hora local, ocorrências em UTC | O usuário pensa em "9h às 18h"; persistir/comparar em UTC evita ambiguidades. |
 | PBKDF2-SHA256 600k (BCL) | Algoritmo apropriado disponível sem dependências; parâmetros no próprio hash permitem evoluir. |
