@@ -1,6 +1,7 @@
 using FocusGuard.Application.Persistence;
 using FocusGuard.Domain.Applications;
 using FocusGuard.Domain.Profiles;
+using FocusGuard.Domain.Websites;
 using Microsoft.Data.Sqlite;
 using static FocusGuard.Infrastructure.Persistence.SqliteMapping;
 
@@ -10,6 +11,7 @@ public sealed class SqliteProfileRepository(SqliteDatabase database, TimeProvide
 {
     private const string SelectProfiles = "SELECT id, name, unlock_level, password_hash FROM profiles";
     private const string SelectRules = "SELECT id, profile_id, executable_path, display_name, source_shortcut_path FROM application_rules";
+    private const string SelectWebsiteRules = "SELECT id, host, include_subdomains, path, is_exception, profile_id FROM website_rules";
 
     public IReadOnlyList<Profile> GetAll() => SqliteDatabase.Run(() =>
     {
@@ -46,6 +48,11 @@ public sealed class SqliteProfileRepository(SqliteDatabase database, TimeProvide
         foreach (var rule in profile.ApplicationRules)
         {
             InsertRule(connection, transaction, profile.Id, rule);
+        }
+
+        foreach (var rule in profile.WebsiteRules)
+        {
+            InsertWebsiteRule(connection, transaction, profile.Id, rule);
         }
 
         transaction.Commit();
@@ -89,6 +96,37 @@ public sealed class SqliteProfileRepository(SqliteDatabase database, TimeProvide
         command.Parameters.AddValue("$profileId", ToDb(profileId));
         return command.ExecuteNonQuery() > 0;
     });
+
+    public void AddWebsiteRule(Guid profileId, WebsiteRule rule) => SqliteDatabase.Run(() =>
+    {
+        using var connection = database.Open();
+        InsertWebsiteRule(connection, transaction: null, profileId, rule);
+        return 0;
+    });
+
+    public bool RemoveWebsiteRule(Guid profileId, Guid ruleId) => SqliteDatabase.Run(() =>
+    {
+        using var connection = database.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM website_rules WHERE id = $id AND profile_id = $profileId;";
+        command.Parameters.AddValue("$id", ToDb(ruleId));
+        command.Parameters.AddValue("$profileId", ToDb(profileId));
+        return command.ExecuteNonQuery() > 0;
+    });
+
+    private void InsertWebsiteRule(SqliteConnection connection, SqliteTransaction? transaction, Guid profileId, WebsiteRule rule)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            INSERT INTO website_rules (id, profile_id, host, include_subdomains, path, is_exception, created_at_utc)
+            VALUES ($ruleId, $profileId, $host, $subdomains, $path, $exception, $now);
+            """;
+        command.Parameters.AddWebsiteRuleValues(rule);
+        command.Parameters.AddValue("$profileId", ToDb(profileId));
+        command.Parameters.AddValue("$now", ToDb(time.GetUtcNow()));
+        command.ExecuteNonQuery();
+    }
 
     private void InsertRule(SqliteConnection connection, SqliteTransaction? transaction, Guid profileId, ApplicationRule rule)
     {
@@ -140,6 +178,33 @@ public sealed class SqliteProfileRepository(SqliteDatabase database, TimeProvide
             }
         }
 
+        var sitesByProfile = new Dictionary<Guid, List<WebsiteRule>>();
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = SelectWebsiteRules + rulesFilter + " ORDER BY created_at_utc, rowid;";
+            if (profileId is not null)
+            {
+                command.Parameters.AddValue("$id", ToDb(profileId.Value));
+            }
+
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                if (ReadWebsiteRule(reader, 0) is not { } rule)
+                {
+                    continue;
+                }
+
+                var owner = ReadGuid(reader, 5);
+                if (!sitesByProfile.TryGetValue(owner, out var list))
+                {
+                    sitesByProfile[owner] = list = [];
+                }
+
+                list.Add(rule);
+            }
+        }
+
         var profiles = new List<Profile>();
         using (var command = connection.CreateCommand())
         {
@@ -157,7 +222,8 @@ public sealed class SqliteProfileRepository(SqliteDatabase database, TimeProvide
                     id,
                     reader.GetString(1),
                     ReadPolicy(reader.GetInt64(2), ReadNullableString(reader, 3)),
-                    rulesByProfile.GetValueOrDefault(id) ?? []));
+                    rulesByProfile.GetValueOrDefault(id) ?? [],
+                    sitesByProfile.GetValueOrDefault(id) ?? []));
             }
         }
 

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bloqueado pelo FocusGuard</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="blocked">
+  <main class="card" aria-live="polite">
+    <div class="shield" aria-hidden="true">&#x1F6E1;</div>
+    <h1 id="title">Este site está bloqueado</h1>
+    <p class="site" id="site"></p>
+    <p id="reason"></p>
+    <dl id="details" hidden>
+      <dt>Perfil</dt><dd id="profile"></dd>
+      <dt>Liberado às</dt><dd id="until"></dd>
+      <dt>Tempo restante</dt><dd class="remaining" id="remaining"></dd>
+    </dl>
+    <p class="note" id="offline" hidden>
+      O FocusGuard não está aberto agora; valem as últimas regras recebidas até o horário previsto.
+    </p>
+    <button type="button" id="back">Voltar</button>
+    <p class="url" id="url"></p>
+  </main>
+  <script type="module" src="blocked.js"></script>
+</body>
+</html>

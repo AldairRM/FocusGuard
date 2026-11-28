@@ -72,7 +72,7 @@
         <Image Source="Assets/focusguard.ico" Width="32" Height="32" Margin="0,0,12,0" AutomationProperties.Name="Logotipo do FocusGuard" />
         <StackPanel>
           <TextBlock Text="FocusGuard" FontSize="22" FontWeight="SemiBold" />
-          <TextBlock Text="Bloqueie programas que tiram seu foco." Style="{StaticResource Caption}" FontSize="13" />
+          <TextBlock Text="Bloqueie programas e sites que tiram seu foco." Style="{StaticResource Caption}" FontSize="13" />
         </StackPanel>
       </StackPanel>
     </DockPanel>
@@ -81,8 +81,8 @@
     <Border Grid.Row="1" Background="{StaticResource WarningSoft}" BorderBrush="{StaticResource WarningBorder}"
             BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,0,0,16">
       <TextBlock TextWrapping="Wrap" Foreground="{StaticResource WarningText}" FontSize="13">
-        <Run FontWeight="SemiBold" Text="Protótipo (Etapa 2 + rotinas):" />
-        <Run Text="perfis e sessões ficam salvos neste computador e a sessão é retomada ao reabrir o FocusGuard, sem reiniciar a contagem. Rotinas só iniciam com o FocusGuard aberto (a janela pode ficar oculta na bandeja). Enquanto ele estiver fechado, não há bloqueio." />
+        <Run FontWeight="SemiBold" Text="Protótipo (Etapa 3):" />
+        <Run Text="perfis e sessões ficam salvos neste computador e a sessão é retomada ao reabrir o FocusGuard, sem reiniciar a contagem. Rotinas e o bloqueio de programas só funcionam com o FocusGuard aberto (pode ficar oculto na bandeja). Com ele fechado, a extensão do Brave mantém as últimas regras de sites até expirarem." />
       </TextBlock>
     </Border>
 
@@ -137,15 +137,7 @@
       <!-- Perfil selecionado -->
       <Border Grid.Column="2" Style="{StaticResource Card}">
         <DockPanel>
-          <DockPanel DockPanel.Dock="Top">
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
-              <Button Content="+ Arquivo…" Style="{StaticResource PrimaryButton}" Command="{Binding AddProgramsCommand}"
-                      ToolTip="Selecionar arquivos .exe ou atalhos .lnk" />
-              <Button Content="+ Em execução…" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0"
-                      Command="{Binding AddRunningProgramsCommand}" ToolTip="Escolher entre os programas abertos agora" />
-            </StackPanel>
-            <TextBlock Text="{Binding SelectedProfileName}" Style="{StaticResource SectionTitle}" TextTrimming="CharacterEllipsis" />
-          </DockPanel>
+          <TextBlock DockPanel.Dock="Top" Text="{Binding SelectedProfileName}" Style="{StaticResource SectionTitle}" TextTrimming="CharacterEllipsis" />
 
           <!-- Nível de desbloqueio -->
           <Border DockPanel.Dock="Top" Background="{StaticResource WindowBackground}" CornerRadius="6" Padding="12,10" Margin="0,0,0,12">
@@ -224,9 +216,6 @@
                        AutomationProperties.LiveSetting="Polite" />
           </Border>
 
-          <TextBlock DockPanel.Dock="Top" Style="{StaticResource Caption}" Margin="0,0,0,10"
-                     Text="Arraste atalhos (.lnk) ou executáveis (.exe) para esta janela, ou use os botões acima." />
-
           <!-- Iniciar sessão -->
           <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,1,0,0" Padding="0,14,0,0" Margin="0,12,0,0">
             <StackPanel>
@@ -253,55 +242,141 @@
             </StackPanel>
           </Border>
 
-          <!-- Programas -->
-          <Grid>
-            <Border BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="8" Padding="16">
-              <Border.Style>
-                <Style TargetType="Border">
-                  <Style.Triggers>
-                    <DataTrigger Binding="{Binding HasRules}" Value="True">
-                      <Setter Property="Visibility" Value="Collapsed" />
-                    </DataTrigger>
-                  </Style.Triggers>
-                </Style>
-              </Border.Style>
-              <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"
-                         Style="{StaticResource Caption}" FontSize="14"
-                         Text="Nenhum programa neste perfil.&#x0a;Dica: para testar, use o executável descartável FocusGuard.TestTarget.exe." />
-            </Border>
-
-            <ListBox ItemsSource="{Binding Rules}" BorderThickness="0" Background="Transparent"
-                     HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                     AutomationProperties.Name="Programas bloqueados"
-                     Visibility="{Binding HasRules, Converter={StaticResource BoolToVisibility}}">
-              <ListBox.ItemContainerStyle>
-                <Style TargetType="ListBoxItem">
-                  <Setter Property="Padding" Value="0" />
-                  <Setter Property="Margin" Value="0,0,0,8" />
-                  <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}" />
-                </Style>
-              </ListBox.ItemContainerStyle>
-              <ListBox.ItemTemplate>
-                <DataTemplate DataType="{x:Type vm:RuleItem}">
-                  <Border BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="8" Padding="12,10">
-                    <DockPanel>
-                      <Button DockPanel.Dock="Right" Content="Remover" Style="{StaticResource SecondaryButton}" Padding="12,6"
-                              VerticalAlignment="Center" Margin="12,0,0,0"
-                              Command="{Binding DataContext.RemoveRuleCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
-                              CommandParameter="{Binding}"
-                              AutomationProperties.Name="{Binding DisplayName, StringFormat=Remover {0}}" />
-                      <StackPanel>
-                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Text="{Binding ExecutablePath}" Style="{StaticResource Caption}" TextWrapping="NoWrap"
-                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding ExecutablePath}" />
-                        <TextBlock Text="{Binding Source}" Style="{StaticResource Caption}" FontSize="11" />
-                      </StackPanel>
-                    </DockPanel>
+          <!-- Programas e sites -->
+          <TabControl Background="Transparent" BorderThickness="0" Padding="0,10,0,0">
+            <TabItem Header="{Binding ProgramsTabHeader}" AutomationProperties.Name="Programas">
+              <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="+ Arquivo…" Style="{StaticResource PrimaryButton}" Command="{Binding AddProgramsCommand}"
+                            ToolTip="Selecionar arquivos .exe ou atalhos .lnk" />
+                    <Button Content="+ Em execução…" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0"
+                            Command="{Binding AddRunningProgramsCommand}" ToolTip="Escolher entre os programas abertos agora" />
+                  </StackPanel>
+                  <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"
+                             Text="Arraste atalhos (.lnk) ou executáveis (.exe) para esta janela." />
+                </DockPanel>
+                <Grid>
+                  <Border BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="8" Padding="16">
+                    <Border.Style>
+                      <Style TargetType="Border">
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding HasRules}" Value="True">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </Border.Style>
+                    <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"
+                               Style="{StaticResource Caption}" FontSize="14"
+                               Text="Nenhum programa neste perfil.&#x0a;Dica: para testar, use o executável descartável FocusGuard.TestTarget.exe." />
                   </Border>
-                </DataTemplate>
-              </ListBox.ItemTemplate>
-            </ListBox>
-          </Grid>
+
+                  <ListBox ItemsSource="{Binding Rules}" BorderThickness="0" Background="Transparent"
+                           HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                           AutomationProperties.Name="Programas bloqueados"
+                           Visibility="{Binding HasRules, Converter={StaticResource BoolToVisibility}}">
+                    <ListBox.ItemContainerStyle>
+                      <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="Margin" Value="0,0,0,8" />
+                        <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}" />
+                      </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                      <DataTemplate DataType="{x:Type vm:RuleItem}">
+                        <Border BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="8" Padding="12,10">
+                          <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Remover" Style="{StaticResource SecondaryButton}" Padding="12,6"
+                                    VerticalAlignment="Center" Margin="12,0,0,0"
+                                    Command="{Binding DataContext.RemoveRuleCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                    CommandParameter="{Binding}"
+                                    AutomationProperties.Name="{Binding DisplayName, StringFormat=Remover {0}}" />
+                            <StackPanel>
+                              <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Text="{Binding ExecutablePath}" Style="{StaticResource Caption}" TextWrapping="NoWrap"
+                                         TextTrimming="CharacterEllipsis" ToolTip="{Binding ExecutablePath}" />
+                              <TextBlock Text="{Binding Source}" Style="{StaticResource Caption}" FontSize="11" />
+                            </StackPanel>
+                          </DockPanel>
+                        </Border>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                </Grid>
+              </DockPanel>
+            </TabItem>
+
+            <TabItem Header="{Binding SitesTabHeader}" AutomationProperties.Name="Sites">
+              <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                  <Button DockPanel.Dock="Right" Content="+ Site…" Style="{StaticResource PrimaryButton}" VerticalAlignment="Center"
+                          Command="{Binding AddWebsiteCommand}" ToolTip="Bloquear um site ou criar uma exceção" />
+                  <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"
+                             Text="Bloqueados no Brave pela extensão do FocusGuard. Exceções liberam só o que este perfil bloqueia." />
+                </DockPanel>
+                <Grid>
+                  <Border BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="8" Padding="16">
+                    <Border.Style>
+                      <Style TargetType="Border">
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding HasWebsites}" Value="True">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </Border.Style>
+                    <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"
+                               Style="{StaticResource Caption}" FontSize="14"
+                               Text="Nenhum site neste perfil.&#x0a;Exemplos: youtube.com, youtube.com/shorts, reddit.com." />
+                  </Border>
+
+                  <ListBox ItemsSource="{Binding Websites}" BorderThickness="0" Background="Transparent"
+                           HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                           AutomationProperties.Name="Sites do perfil"
+                           Visibility="{Binding HasWebsites, Converter={StaticResource BoolToVisibility}}">
+                    <ListBox.ItemContainerStyle>
+                      <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="Margin" Value="0,0,0,8" />
+                        <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}" />
+                      </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                      <DataTemplate DataType="{x:Type vm:WebsiteRuleItem}">
+                        <Border BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="8" Padding="12,10">
+                          <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Remover" Style="{StaticResource SecondaryButton}" Padding="12,6"
+                                    VerticalAlignment="Center" Margin="12,0,0,0"
+                                    Command="{Binding DataContext.RemoveWebsiteCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                    CommandParameter="{Binding}"
+                                    AutomationProperties.Name="{Binding Pattern, StringFormat=Remover {0}}" />
+                            <StackPanel>
+                              <TextBlock Text="{Binding Pattern}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                              <TextBlock>
+                                <TextBlock.Style>
+                                  <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+                                    <Style.Triggers>
+                                      <DataTrigger Binding="{Binding IsException}" Value="True">
+                                        <Setter Property="Foreground" Value="#047857" />
+                                      </DataTrigger>
+                                    </Style.Triggers>
+                                  </Style>
+                                </TextBlock.Style>
+                                <Run Text="{Binding KindText, Mode=OneWay}" />
+                                <Run Text="·" />
+                                <Run Text="{Binding ScopeText, Mode=OneWay}" />
+                              </TextBlock>
+                            </StackPanel>
+                          </DockPanel>
+                        </Border>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                </Grid>
+              </DockPanel>
+            </TabItem>
+          </TabControl>
         </DockPanel>
       </Border>
 
@@ -341,6 +416,20 @@
               </ItemsControl.ItemTemplate>
             </ItemsControl>
           </ScrollViewer>
+
+          <TextBlock DockPanel.Dock="Top" Margin="0,4,0,0" FontSize="12" AutomationProperties.LiveSetting="Polite"
+                     Text="{Binding ExtensionStatusText}"
+                     ToolTip="O Brave conecta ao FocusGuard pelo NativeHost. Sem conexão, a extensão mantém as últimas regras até expirarem.">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsExtensionConnected}" Value="True">
+                    <Setter Property="Foreground" Value="#047857" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
 
           <Border DockPanel.Dock="Top" Background="{StaticResource WarningSoft}" CornerRadius="6" Padding="10,8" Margin="0,4,0,0"
                   Visibility="{Binding IsUsingFallbackPolling, Converter={StaticResource BoolToVisibility}}">

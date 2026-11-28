@@ -7,6 +7,7 @@ using FocusGuard.Domain.Profiles;
 using FocusGuard.Domain.Schedules;
 using FocusGuard.Domain.Security;
 using FocusGuard.Domain.Sessions;
+using FocusGuard.Domain.Websites;
 using FocusGuard.Infrastructure.Persistence;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -218,6 +219,35 @@ public sealed class SqliteRepositoryTests : IDisposable
         var loaded = Assert.Single(_sessions.GetUnfinished());
         Assert.Equal(new ScheduleOrigin(schedule.Id, Now.AddHours(-1)), loaded.Schedule);
         Assert.Equal(occurrence.EndUtc, loaded.EndsAtUtc);
+    }
+
+    [Fact]
+    public void Website_rules_round_trip_in_profiles_and_session_snapshots()
+    {
+        var profile = _profiles.GetAll()[0];
+        var block = new WebsiteRule(Guid.NewGuid(), "reddit.com", true, "", false);
+        var exception = new WebsiteRule(Guid.NewGuid(), "reddit.com", true, "/r/dotnet", true);
+        _profiles.AddWebsiteRule(profile.Id, block);
+        _profiles.AddWebsiteRule(profile.Id, exception);
+
+        var loaded = _profiles.Find(profile.Id)!;
+        Assert.Equal([block, exception], loaded.WebsiteRules);
+        Assert.Throws<StorageException>(() => _profiles.AddWebsiteRule(profile.Id, block with { }));
+
+        var session = FocusSession.StartTimer(loaded, TimeSpan.FromMinutes(25), Now);
+        _sessions.Add(session);
+        Assert.True(_profiles.RemoveWebsiteRule(profile.Id, block.Id));
+
+        var restored = Assert.Single(_sessions.GetUnfinished());
+        Assert.True(restored.Rules.IsEmpty);
+        Assert.Equal([block, exception], restored.WebsiteRules);
+
+        Assert.True(_profiles.Delete(profile.Id));
+        using var connection = new SqliteConnection($"Data Source={_database.DatabasePath}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM website_rules;";
+        Assert.Equal(0L, command.ExecuteScalar());
     }
 
     [Fact]

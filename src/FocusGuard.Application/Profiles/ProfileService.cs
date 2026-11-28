@@ -7,6 +7,7 @@ using FocusGuard.Domain.Applications;
 using FocusGuard.Domain.Profiles;
 using FocusGuard.Domain.Security;
 using FocusGuard.Domain.Sessions;
+using FocusGuard.Domain.Websites;
 using Microsoft.Extensions.Logging;
 
 namespace FocusGuard.Application.Profiles;
@@ -37,6 +38,25 @@ public sealed record ProfileResult(ProfileError Error, Profile? Profile = null)
     public static ProfileResult Ok(Profile? profile = null) => new(ProfileError.None, profile);
 
     public static ProfileResult Fail(ProfileError error) => new(error);
+}
+
+public enum WebsiteRuleError
+{
+    None,
+    ProfileNotFound,
+    RuleNotFound,
+
+    /// <summary>Texto não reconhecido como site; <see cref="WebsiteRuleResult.Detail"/> explica.</summary>
+    InvalidPattern,
+    AlreadyRegistered,
+
+    /// <summary>Com sessão rigorosa: criar exceção ou remover bloqueio enfraqueceria o perfil.</summary>
+    BlockedByStrictSession,
+}
+
+public sealed record WebsiteRuleResult(WebsiteRuleError Error, WebsiteRule? Rule = null, string? Detail = null)
+{
+    public bool Succeeded => Error == WebsiteRuleError.None;
 }
 
 /// <summary>Programa em execução que pode ser cadastrado.</summary>
@@ -263,6 +283,68 @@ public sealed class ProfileService(
 
         RaiseChanged();
         return ProfileResult.Ok();
+    }
+
+    /// <summary>
+    /// Cadastra um site bloqueado ou uma exceção. Bloqueios são sempre permitidos (reforçam o perfil);
+    /// exceções são recusadas durante sessão rigorosa do perfil. Vale a partir da próxima sessão.
+    /// </summary>
+    public WebsiteRuleResult AddWebsiteRule(Guid profileId, string pattern, bool includeSubdomains, bool isException)
+    {
+        WebsiteRule rule;
+        lock (_gate)
+        {
+            var profile = repository.Find(profileId);
+            if (profile is null)
+            {
+                return new WebsiteRuleResult(WebsiteRuleError.ProfileNotFound);
+            }
+
+            if (!WebsitePattern.TryParse(pattern, out var host, out var path, out var forceSubdomains, out var error))
+            {
+                return new WebsiteRuleResult(WebsiteRuleError.InvalidPattern, Detail: error);
+            }
+
+            rule = new WebsiteRule(Guid.NewGuid(), host, includeSubdomains || forceSubdomains, path, isException);
+            if (profile.FindWebsiteRule(rule) is { } existing)
+            {
+                return new WebsiteRuleResult(WebsiteRuleError.AlreadyRegistered, existing);
+            }
+
+            if (isException && IsLockedByStrictSession(profileId))
+            {
+                return new WebsiteRuleResult(WebsiteRuleError.BlockedByStrictSession);
+            }
+
+            repository.AddWebsiteRule(profileId, rule);
+        }
+
+        logger.LogInformation("Site cadastrado no perfil {ProfileId} (exceção: {IsException}).", profileId, rule.IsException);
+        RaiseChanged();
+        return new WebsiteRuleResult(WebsiteRuleError.None, rule);
+    }
+
+    /// <summary>Remove um site. Remover um bloqueio é recusado durante sessão rigorosa; remover exceção, não.</summary>
+    public WebsiteRuleResult RemoveWebsiteRule(Guid profileId, Guid ruleId)
+    {
+        lock (_gate)
+        {
+            var rule = repository.Find(profileId)?.WebsiteRules.FirstOrDefault(r => r.Id == ruleId);
+            if (rule is null)
+            {
+                return new WebsiteRuleResult(WebsiteRuleError.RuleNotFound);
+            }
+
+            if (!rule.IsException && IsLockedByStrictSession(profileId))
+            {
+                return new WebsiteRuleResult(WebsiteRuleError.BlockedByStrictSession, rule);
+            }
+
+            repository.RemoveWebsiteRule(profileId, ruleId);
+        }
+
+        RaiseChanged();
+        return new WebsiteRuleResult(WebsiteRuleError.None);
     }
 
     /// <summary>Programas em execução que podem ser cadastrados (sem duplicatas e sem executáveis protegidos).</summary>

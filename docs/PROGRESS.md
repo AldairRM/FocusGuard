@@ -7,10 +7,14 @@
 
 - **Etapa autorizada:** 3 — Extensão Brave (usuário, 2026-11-28: "pode commitar e vamos dar
   continuidade").
+- **Status da Etapa 3:** implementada, com testes automatizados aprovados. No Brave real, o
+  usuário confirmou a conexão da extensão com o app depois da correção da chave do registro
+  ("funcionou, pode commitar") e autorizou o commit. Ele não detalhou a execução do roteiro
+  3.1–3.15; resultados manuais além da conexão não foram informados.
 - **Etapa 2.5 (rotinas):** aprovada pelo usuário ("perfeito") e commitada com autorização. O
   usuário não detalhou a execução do roteiro R.1–R.14; resultados manuais não foram informados.
 - **Etapa 2:** concluída; validada manualmente pelo usuário em 2026-11-28 ("funcionou tudo").
-- **Git:** Etapa 1 `b6c8c14`; Etapa 2 `afebabc`; Etapa 2.5 commitada (autorizados).
+- **Git:** Etapa 1 `b6c8c14`; Etapa 2 `afebabc`; Etapa 2.5 `b87ca8c`; Etapa 3 commitada (autorizados).
 - **GitHub:** o usuário autorizou criar um repositório caso não houvesse Git; o repositório Git
   local já existia, então nada foi publicado. O GitHub CLI (`gh`) não está instalado. Pendente:
   decisão do usuário sobre o remoto.
@@ -25,11 +29,104 @@
 | Git | 2.54.0, branch `main` |
 | GitHub CLI | não instalado |
 | NuGet | nuget.org acessível |
+| Node.js / npm | 24.18.0 / 11.16.0 (npmjs acessível) |
+| Brave | instalado (`C:\Program Files\BraveSoftware\Brave-Browser`) |
 
 ## Etapa 1 — Protótipo funcional de programas ✅
 
 Concluída e validada manualmente pelo usuário em 2026-11-27 ("testes manuais feitos"; não detalhou
 falhas nem o teste com a Steam S.1–S.3). Commit `b6c8c14`.
+
+## Etapa 3 — Extensão do Brave (autorizada em 2026-11-28)
+
+| Item | Status | Evidência |
+|---|---|---|
+| Regras de sites por perfil (domínio, subdomínios, caminho, exceção), normalização e validação | ✅ código / ⏳ manual 3.2 | `WebsitePatternTests`, `WebsiteRuleTests` |
+| Persistência (migração v3) e snapshot na sessão; sessão só com sites | ✅ | `Website_rules_round_trip_*`, `Profile_with_only_sites_can_start_*` |
+| Rigoroso: recusa exceção nova e remoção de bloqueio; aceita reforços | ✅ código / ⏳ manual 3.12 | `Strict_session_blocks_weakening_site_changes` |
+| Contrato local v1 (framing 32 bits LE, JSON, limites, só leitura) | ✅ | `Framing_round_trips_*`, `Bridge_answers_only_valid_read_requests`, testes TS de protocolo |
+| Named Pipe (usuário atual, push de estado, mensagem inválida encerra) | ✅ | `Pipe_answers_requests_and_pushes_state_changes` |
+| NativeHost real: hello, relay de estado, aviso de desconexão, saída limpa, rejeição de frame inválido | ✅ | `Native_host_*` (processo real); smoke com app real via Node |
+| Correspondência e precedência (`youtube.com` ≠ `notyoutube.com`, caminho por segmento, exceção só no próprio perfil) | ✅ código / ⏳ manual 3.6, 3.7 | `extension/test/rules.test.ts` |
+| DNR: decisão das regras compiladas = regra de precedência (cenários com 1–3 perfis aninhados) | ✅ código / ⏳ manual 3.3 | simulação DNR nos testes TS |
+| SPA (YouTube Shorts), abas já abertas, expiração offline, persistência das últimas regras, reconexão | ✅ código / ⏳ manual 3.4, 3.5, 3.8–3.11 | Sem teste automatizado no navegador (exige Brave) |
+| Página de bloqueio (perfil, rotina/sessão, horário, contagem, volta sozinha) e popup | ✅ código / ⏳ manual | — |
+| Registro do host (HKCU) por script | ✅ executado em 2026-11-28 (a pedido do usuário) | chave HKCU e manifesto verificados; `allowed_origins` = ID fixo |
+| UI: abas Programas/Sites, diálogo de site, status "Extensão do Brave" | ✅ código / ⏳ manual 3.1 | Capturas do smoke test |
+| Conexão extensão ⇄ NativeHost ⇄ app no Brave real | ✅ manual | Usuário, 2026-11-28: "funcionou" |
+| Aceite manual (roteiro 3.1–3.15) | ⏳ resultados não informados | — |
+
+### Comandos executados e resultados reais (2026-11-28)
+
+```text
+dotnet build                     → 0 avisos, 0 erros
+dotnet test                      → UnitTests: 210/210 (antes 175) · IntegrationTests: 32/32 (antes 28), ~13 s
+                                   (integração executada 3 vezes seguidas: estável)
+cd extension; npm install        → typescript 5.9.3, @types/chrome 0.3.7, @types/node 24.19.2 (locais)
+npm run typecheck                → sem erros
+npm test                         → 22/22 (protocolo, correspondência, regex, compilação DNR)
+npm run build                    → extension\dist (manifest, background, blocked, popup, rules, store, protocol)
+register-native-host.ps1 -WhatIf → simulação correta; nenhuma chave/arquivo criado (verificado)
+register-native-host.ps1        → executado a pedido do usuário: manifesto em %LOCALAPPDATA%\FocusGuard\native-host,
+                                   chave HKCU\Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.focusguard.host
+                                   → Brave: "Specified native messaging host not found" (relatado pelo usuário)
+register-native-host.ps1 (corrigido) → chave HKCU\Software\Google\Chrome\NativeMessagingHosts\com.focusguard.host;
+                                   chave antiga removida (verificado)
+smoke (app real, dados isolados) → migração 3 aplicada; pipe aguardando; aba Sites e diálogo renderizados;
+                                   NativeHost real (via Node) recebeu status/hello/state do app e saiu com 0;
+                                   UI mostrou "Extensão do Brave: conectada"
+```
+
+**Não testado no Brave real:** os testes no navegador (DNR, SPA, página de bloqueio, popup,
+registro do host) dependem de carregar a extensão e registrar o host, o que fica para o roteiro
+3.1–3.15 do usuário.
+
+Problemas encontrados e corrigidos:
+- **Deadlock no pipe:**
+  - causa: `NamedPipeServerStream` usa buffer zero por padrão, então cada escrita espera a leitura
+    do outro lado; servidor (resposta ao hello) e host (pedido getState) escreviam ao mesmo tempo
+    e travavam;
+  - correção: buffers de 64 KB;
+  - como foi encontrado: o teste com o NativeHost real.
+- **Ordem do snapshot:** as regras da sessão eram lidas sem `ORDER BY`, então a ordem variava
+  (pela chave GUID). Agora são lidas por `rowid`.
+- **Corrida no teste:** o estado inicial podia chegar antes da resposta ao hello; o teste passou a
+  pedir o estado de novo.
+- **stderr do host:** usava a página de código do console. Agora sai em UTF-8.
+- **Script de registro:** no PowerShell 5.1, `$PSScriptRoot` fica vazio nos parâmetros. O caminho
+  padrão passou a ser calculado no corpo do script.
+- **Ambiente de teste:** o PowerShell 5.1 insere BOM no stdin de processos filhos. O host rejeitou
+  o frame corretamente; o smoke foi refeito com Node, que escreve bytes crus como o navegador.
+
+### Decisões (Etapa 3)
+
+- **Motor e extensão:**
+  - o motor continua no processo desktop: o pipe é servido pelo app até a Etapa 4 (Worker);
+  - a extensão é só leitura: nenhum comando altera sessões ou regras.
+- **Normalização dos endereços:**
+  - `www.` é ignorado nos dois lados;
+  - o caminho não distingue maiúsculas e é prefixo por segmento;
+  - `*` só no início (`*.site.com`, força subdomínios) ou no fim do caminho;
+  - consulta e fragmento são ignorados;
+  - IDN é convertido para ASCII (mesmo resultado em .NET e no navegador).
+- **Precedência:**
+  - exceção vale só no próprio perfil;
+  - uma sessão só com exceções não bloqueia nada (`NoRules`).
+- **Rigoroso:** criar exceção e remover bloqueio são recusados; adicionar bloqueio e remover exceção
+  são permitidos.
+- **DNR:**
+  - só `main_frame`; iframes de terceiros não são bloqueados (documentado);
+  - limite de 1.000 regras.
+- **Identidade da extensão e registro do host:**
+  - ID fixo pela chave pública no manifesto; a chave privada não foi gerada nem guardada em
+    arquivo;
+  - host registrado no HKCU, com `allowed_origins` restrito ao ID;
+  - a chave é `HKCU\Software\Google\Chrome\NativeMessagingHosts`: o Brave 1.x no Windows só lê
+    essa chave e a `...\Chromium\...` (strings verificadas no `chrome.dll` 158.1.100.59), e não a
+    `BraveSoftware\...`, usada na primeira versão do script.
+- **Ferramentas da extensão:**
+  - TypeScript 5.9.3 em vez do 7.x (versão madura); `@types/chrome` 0.3.7 (publicado há um mês);
+  - sem bundler: módulos ES nativos no service worker.
 
 ## Etapa 2.5 — Rotinas semanais (pedido do usuário em 2026-11-28)
 
@@ -166,13 +263,20 @@ Problemas encontrados e corrigidos na Etapa 2:
   (reabrir o app reinicia a espera — lado mais restritivo).
 - Atividade recente do painel não é persistida (somente o log em arquivo).
 - Ícone da bandeja, notificações e diálogos dependem de validação manual.
+- **Sites, como contornar (documentado):** outro navegador, outro perfil do Brave, janela anônima
+  sem permissão para a extensão ou desativar a extensão contornam o bloqueio de sites.
+- **Sites, alcance:** só a navegação principal (iframes de terceiros não são bloqueados). Com o app
+  fechado, a extensão aplica só as regras já recebidas (sem sessões ou rotinas novas).
+- **Extensão:** sem ícone próprio (o Brave mostra o padrão). A instalação é manual, por
+  `brave://extensions` (empacotamento na Etapa 6).
+- **Página de bloqueio:** fica acessível a sites (`web_accessible_resources`), o que é necessário
+  para o redirect. Um site poderia detectar que a extensão está instalada.
 
 ## Próximos passos
 
-1. **Usuário:** executar `docs/MANUAL_TESTS.md` seção Etapa 2.5 (R.1–R.14) e relatar resultados.
-2. **Usuário:** autorizar o commit da Etapa 2.5 e decidir sobre o GitHub (instalar `gh` e criar o
-   repositório, ou criar o repositório vazio pelo site e informar a URL para `git remote add`).
-3. **Usuário (opcional):** instalar o SDK .NET 10 para migrar o TFM.
-4. Após validação: Etapa 3 — extensão Brave (Manifest V3, DNR, página de bloqueio), NativeHost e
-   contrato local com o motor; migração SQLite v3 com `website_rules` (sites também valerão nas
-   rotinas, pois elas usam o snapshot do perfil).
+1. **Usuário:** carregar `extension\dist` em `brave://extensions` (build e registro do host já feitos).
+2. **Usuário:** executar o roteiro 3.1–3.15 no Brave e relatar resultados.
+3. **Usuário:** autorizar o commit da Etapa 3; decidir sobre o GitHub (remoto ainda não configurado).
+4. **Usuário (opcional):** instalar o SDK .NET 10 para migrar o TFM.
+5. Após validação: Etapa 4 — Worker como Windows Service, Named Pipes autenticados com ACL,
+   inicialização automática e notificações via desktop. Registro real de serviço exige autorização.

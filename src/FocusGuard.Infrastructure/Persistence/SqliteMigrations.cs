@@ -83,6 +83,32 @@ internal static class SqliteMigrations
             CREATE INDEX ix_focus_sessions_occurrence
                 ON focus_sessions (schedule_id, occurrence_start_utc) WHERE schedule_id IS NOT NULL;
             """),
+
+        new(3, "Regras de sites", """
+            -- host normalizado (minúsculas, ASCII, sem www.); path vazio = site inteiro.
+            CREATE TABLE website_rules (
+                id                  TEXT    NOT NULL PRIMARY KEY,
+                profile_id          TEXT    NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+                host                TEXT    NOT NULL,
+                include_subdomains  INTEGER NOT NULL,
+                path                TEXT    NOT NULL DEFAULT '',
+                is_exception        INTEGER NOT NULL,
+                created_at_utc      INTEGER NOT NULL
+            );
+
+            CREATE UNIQUE INDEX ux_website_rules_target
+                ON website_rules (profile_id, host, include_subdomains, path, is_exception);
+
+            CREATE TABLE session_website_rules (
+                session_id          TEXT    NOT NULL REFERENCES focus_sessions(id) ON DELETE CASCADE,
+                rule_id             TEXT    NOT NULL,
+                host                TEXT    NOT NULL,
+                include_subdomains  INTEGER NOT NULL,
+                path                TEXT    NOT NULL,
+                is_exception        INTEGER NOT NULL,
+                PRIMARY KEY (session_id, rule_id)
+            );
+            """),
     ];
 
     public static int LatestVersion => All[^1].Version;

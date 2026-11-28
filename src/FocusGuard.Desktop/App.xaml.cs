@@ -10,6 +10,7 @@ using FocusGuard.Desktop.ViewModels;
 using FocusGuard.Infrastructure;
 using FocusGuard.Infrastructure.Logging;
 using FocusGuard.Infrastructure.Persistence;
+using FocusGuard.Infrastructure.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -93,6 +94,9 @@ public partial class App : System.Windows.Application
 
         // Depois de restaurar: uma rotina em andamento com sessão já salva não gera outra.
         _host.Services.GetRequiredService<ScheduleRunner>().Start();
+
+        // Pipe local para o NativeHost do Brave (só o usuário atual; sem portas de rede).
+        _host.Services.GetRequiredService<WebPipeServer>().Start();
 
         if (!e.Args.Contains("--minimized", StringComparer.OrdinalIgnoreCase))
         {

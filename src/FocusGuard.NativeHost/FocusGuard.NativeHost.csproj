@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Host de Native Messaging do Brave: o navegador inicia este executável e troca mensagens por
+    stdin/stdout. Ele só repassa o estado do motor (Named Pipe) para a extensão.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>$(FocusGuardTfm)</TargetFramework>
+    <RootNamespace>FocusGuard.NativeHost</RootNamespace>
+    <AssemblyName>FocusGuard.NativeHost</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FocusGuard.Application\FocusGuard.Application.csproj" />
+  </ItemGroup>
+
+</Project>

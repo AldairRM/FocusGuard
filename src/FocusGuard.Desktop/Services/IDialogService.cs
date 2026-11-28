@@ -7,6 +7,8 @@ namespace FocusGuard.Desktop.Services;
 
 public sealed record UnlockPolicyChoice(UnlockLevel Level, string? NewPassword);
 
+public sealed record WebsiteRuleChoice(string Pattern, bool IncludeSubdomains, bool IsException);
+
 public sealed record ScheduleChoice(WeekDays Days, TimeOnly Start, TimeOnly End, bool IsEnabled);
 
 /// <summary>Diálogos modais usados pelos view models (substituível em testes).</summary>
@@ -23,6 +25,8 @@ public interface IDialogService
 
     /// <summary>Cria (<paramref name="current"/> nulo) ou edita uma rotina; <c>null</c> se cancelado.</summary>
     ScheduleChoice? EditSchedule(string profileName, Schedule? current);
+
+    WebsiteRuleChoice? AddWebsite(string profileName);
 
     /// <summary>Retorna os caminhos selecionados (vazio se cancelado).</summary>
     IReadOnlyList<string> PickRunningApplications(string profileName, IReadOnlyList<RunningApplicationCandidate> candidates);

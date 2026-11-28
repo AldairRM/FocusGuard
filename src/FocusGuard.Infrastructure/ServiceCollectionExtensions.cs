@@ -5,8 +5,10 @@ using FocusGuard.Application.Processes;
 using FocusGuard.Application.Profiles;
 using FocusGuard.Application.Rules;
 using FocusGuard.Application.Schedules;
+using FocusGuard.Application.Web;
 using FocusGuard.Application.Sessions;
 using FocusGuard.Infrastructure.Persistence;
+using FocusGuard.Infrastructure.Web;
 using FocusGuard.Infrastructure.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -45,6 +47,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<FocusService>();
         services.AddSingleton<ScheduleService>();
         services.AddSingleton<ScheduleRunner>();
+        services.AddSingleton<WebBridge>();
+        services.AddSingleton(sp => new WebPipeServer(sp.GetRequiredService<WebBridge>(), sp.GetRequiredService<ILogger<WebPipeServer>>()));
         return services;
     }
 }

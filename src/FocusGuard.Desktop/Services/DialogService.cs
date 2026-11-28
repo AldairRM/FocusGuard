@@ -42,6 +42,12 @@ public sealed class DialogService : IDialogService
         return dialog.ShowDialog() == true ? dialog.Choice : null;
     }
 
+    public WebsiteRuleChoice? AddWebsite(string profileName)
+    {
+        var dialog = new WebsiteRuleDialog(profileName) { Owner = Owner };
+        return dialog.ShowDialog() == true ? dialog.Choice : null;
+    }
+
     public IReadOnlyList<string> PickRunningApplications(string profileName, IReadOnlyList<RunningApplicationCandidate> candidates)
     {
         var dialog = new RunningAppsDialog(profileName, candidates) { Owner = Owner };

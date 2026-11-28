@@ -1,6 +1,7 @@
 using FocusGuard.Domain.Applications;
 using FocusGuard.Domain.Profiles;
 using FocusGuard.Domain.Schedules;
+using FocusGuard.Domain.Websites;
 
 namespace FocusGuard.Domain.Sessions;
 
@@ -23,7 +24,8 @@ public sealed class FocusSession
         DateTimeOffset endsAtUtc,
         ApplicationRuleSet rules,
         UnlockPolicy unlockPolicy,
-        ScheduleOrigin? schedule)
+        ScheduleOrigin? schedule,
+        IReadOnlyList<WebsiteRule> websiteRules)
     {
         Id = id;
         ProfileId = profileId;
@@ -33,6 +35,7 @@ public sealed class FocusSession
         Rules = rules;
         UnlockPolicy = unlockPolicy;
         Schedule = schedule;
+        WebsiteRules = websiteRules;
     }
 
     public Guid Id { get; }
@@ -48,7 +51,11 @@ public sealed class FocusSession
 
     public TimeSpan Duration => EndsAtUtc - StartedAtUtc;
 
+    /// <summary>Programas bloqueados (snapshot). Pode ser vazio se a sessão só bloqueia sites.</summary>
     public ApplicationRuleSet Rules { get; }
+
+    /// <summary>Sites bloqueados e exceções (snapshot), aplicados pela extensão do navegador.</summary>
+    public IReadOnlyList<WebsiteRule> WebsiteRules { get; }
 
     public UnlockPolicy UnlockPolicy { get; }
 
@@ -68,7 +75,7 @@ public sealed class FocusSession
         }
 
         var startedAtUtc = now.ToUniversalTime();
-        return Create(Guid.NewGuid(), profile.Id, profile.Name, startedAtUtc, startedAtUtc + duration, profile.ApplicationRules, profile.UnlockPolicy, schedule: null);
+        return Create(Guid.NewGuid(), profile.Id, profile.Name, startedAtUtc, startedAtUtc + duration, profile.ApplicationRules, profile.UnlockPolicy, schedule: null, profile.WebsiteRules);
     }
 
     /// <summary>
@@ -93,7 +100,8 @@ public sealed class FocusSession
             occurrence.EndUtc,
             profile.ApplicationRules,
             profile.UnlockPolicy,
-            new ScheduleOrigin(scheduleId, occurrence.StartUtc));
+            new ScheduleOrigin(scheduleId, occurrence.StartUtc),
+            profile.WebsiteRules);
     }
 
     /// <summary>Reconstrói uma sessão persistida (por exemplo, após reiniciar o computador).</summary>
@@ -105,7 +113,8 @@ public sealed class FocusSession
         DateTimeOffset endsAtUtc,
         IEnumerable<ApplicationRule> rules,
         UnlockPolicy unlockPolicy,
-        ScheduleOrigin? schedule = null)
+        ScheduleOrigin? schedule = null,
+        IEnumerable<WebsiteRule>? websiteRules = null)
     {
         if (id == Guid.Empty)
         {
@@ -117,7 +126,7 @@ public sealed class FocusSession
             throw new ArgumentOutOfRangeException(nameof(endsAtUtc), endsAtUtc, "Intervalo de sessão inválido.");
         }
 
-        return Create(id, profileId, profileName, startedAtUtc.ToUniversalTime(), endsAtUtc.ToUniversalTime(), rules, unlockPolicy, schedule);
+        return Create(id, profileId, profileName, startedAtUtc.ToUniversalTime(), endsAtUtc.ToUniversalTime(), rules, unlockPolicy, schedule, websiteRules ?? []);
     }
 
     private static FocusSession Create(
@@ -128,18 +137,21 @@ public sealed class FocusSession
         DateTimeOffset endsAtUtc,
         IEnumerable<ApplicationRule> rules,
         UnlockPolicy unlockPolicy,
-        ScheduleOrigin? schedule)
+        ScheduleOrigin? schedule,
+        IEnumerable<WebsiteRule> websiteRules)
     {
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(unlockPolicy);
+        ArgumentNullException.ThrowIfNull(websiteRules);
 
         var ruleSet = new ApplicationRuleSet(rules);
-        if (ruleSet.IsEmpty)
+        IReadOnlyList<WebsiteRule> sites = [.. websiteRules];
+        if (ruleSet.IsEmpty && sites.All(r => r.IsException))
         {
-            throw new ArgumentException("A sessão precisa de pelo menos um programa bloqueado.", nameof(rules));
+            throw new ArgumentException("A sessão precisa de pelo menos um programa ou site bloqueado.", nameof(rules));
         }
 
-        return new FocusSession(id, profileId, string.IsNullOrWhiteSpace(profileName) ? "Perfil" : profileName, startedAtUtc, endsAtUtc, ruleSet, unlockPolicy, schedule);
+        return new FocusSession(id, profileId, string.IsNullOrWhiteSpace(profileName) ? "Perfil" : profileName, startedAtUtc, endsAtUtc, ruleSet, unlockPolicy, schedule, sites);
     }
 
     public bool IsExpiredAt(DateTimeOffset now) => now >= EndsAtUtc;
@@ -162,7 +174,7 @@ public sealed class FocusSession
         }
 
         var start = now.ToUniversalTime();
-        return new FocusSession(Id, ProfileId, ProfileName, start, start + Duration, Rules, UnlockPolicy, Schedule);
+        return new FocusSession(Id, ProfileId, ProfileName, start, start + Duration, Rules, UnlockPolicy, Schedule, WebsiteRules);
     }
 }
 

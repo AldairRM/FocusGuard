@@ -132,3 +132,42 @@ minutos de agora (ex.: agora 14:07 → início 14:09, fim 14:12). A pasta isolad
 | R.12 | Rotina em perfil sem programas, em andamento. | Nenhuma sessão é criada (e não há erro). Ao adicionar um programa durante o horário, a sessão começa. |
 | R.13 | Exclua um perfil (sem sessão ativa) que tenha rotinas. | Confirmação menciona rotinas; perfil e rotinas somem. |
 | R.14 | (Opcional) Rotina em andamento e **reinicie o Windows**; abra o FocusGuard. | Sessão retomada até o fim da rotina, sem duplicar. |
+
+## Etapa 3 — Extensão do Brave
+
+### Preparação (uma vez)
+
+```powershell
+dotnet build
+cd extension
+npm ci            # instala TypeScript e tipos só nesta pasta (nada global)
+npm run build     # gera extension\dist
+cd ..
+powershell -ExecutionPolicy Bypass -File installer\register-native-host.ps1
+```
+
+1. No Brave, abra `brave://extensions`, ative **Modo do desenvolvedor**, clique **Carregar sem
+   compactação** e escolha a pasta `extension\dist`.
+2. Confira que o ID exibido é **`bahlafldgojiijhcpplonckaegaepgnj`** (o host só aceita esse ID).
+3. Abra o FocusGuard. Use a pasta padrão de dados ou `FOCUSGUARD_DATA_DIR`; o pipe é o mesmo.
+
+Após mudar o código da extensão: `npm run build` e o botão de recarregar da extensão em
+`brave://extensions`.
+
+| # | Passo | Resultado esperado |
+|---|---|---|
+| 3.1 | Com o FocusGuard aberto, clique no ícone da extensão (popup). | "Conectado ao FocusGuard"; "Nenhuma sessão com sites ativa". No app: "Extensão do Brave: conectada" (verde). |
+| 3.2 | No perfil **Trabalho**, aba **Sites**, **+ Site…**: tente `you tube.com` e `ftp://x.com`; depois adicione `youtube.com/shorts` (Bloquear). | Erros claros para os inválidos; o site válido aparece como "Bloqueado · Inclui subdomínios". |
+| 3.3 | Inicie uma sessão de **5 min**. Abra `https://www.youtube.com/shorts/` (qualquer Short). | Página de bloqueio do FocusGuard: site, "Bloqueado por uma sessão de foco", perfil **Trabalho**, horário de liberação e contagem regressiva. Badge **ON** no ícone. |
+| 3.4 | Abra `https://www.youtube.com` (início) e clique num Short pela interface (sem digitar a URL). | A página inicial abre normalmente; ao entrar no Short (navegação SPA), a aba vai para a página de bloqueio. |
+| 3.5 | Encerre a sessão. Deixe uma aba aberta num Short; inicie nova sessão. | A aba já aberta é redirecionada para a página de bloqueio assim que a sessão começa. |
+| 3.6 | Em Trabalho, adicione `reddit.com` (Bloquear) e `reddit.com/r/dotnet` (Exceção). Inicie sessão. Abra `reddit.com/r/dotnet`, `reddit.com/r/games` e `old.reddit.com/r/games`. | `/r/dotnet` abre; os outros dois são bloqueados. |
+| 3.7 | Em **Estudos**, adicione `reddit.com` (Bloquear). Com Trabalho ativo, inicie Estudos e abra `reddit.com/r/dotnet`. | Bloqueado: a exceção de Trabalho não anula o bloqueio de Estudos. A página mostra **Estudos**. |
+| 3.8 | Com uma página de bloqueio aberta, aguarde o fim da sessão (ou encerre pelo app). | A página volta sozinha para o endereço original, que abre normalmente. |
+| 3.9 | Inicie sessão de 3 min e **Sair** do FocusGuard (nível Normal). Abra o popup e um site bloqueado. | Popup: "FocusGuard fechado — mantendo as últimas regras"; o site continua bloqueado. Após o horário de fim, é liberado mesmo com o app fechado. |
+| 3.10 | Abra o FocusGuard de novo e inicie uma sessão. | Popup volta a "Conectado"; o bloqueio vale imediatamente (sincronização após reconexão). |
+| 3.11 | Com sessão ativa e o app fechado, **feche e reabra o Brave**. | O site continua bloqueado até o horário de fim (regras guardadas na extensão). |
+| 3.12 | Perfil **Rigoroso** com sessão ativa: tente **Remover** um site bloqueado e criar uma **Exceção**. Depois adicione um novo bloqueio. | Remover e exceção são recusados com explicação; novo bloqueio é aceito (vale na próxima sessão). |
+| 3.13 | Crie uma **rotina** que começa em 2 min num perfil com sites. | No horário, a rotina bloqueia os sites (página mostra "rotina de foco"). |
+| 3.14 | Rode `installer\unregister-native-host.ps1` e recarregue a extensão. | Popup: "Sem comunicação com o FocusGuard" (com o motivo); regras já recebidas valem até expirar. Rode o `register` de novo para voltar. |
+| 3.15 | (Privacidade) Em `brave://extensions` → FocusGuard → "service worker" → Console: `chrome.storage.local.get(null).then(console.log)`. | Só aparecem sessões e regras (perfil, fim, sites); nenhum histórico de navegação. |

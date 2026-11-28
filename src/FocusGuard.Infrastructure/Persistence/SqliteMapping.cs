@@ -2,6 +2,7 @@ using System.Globalization;
 using FocusGuard.Domain.Applications;
 using FocusGuard.Domain.Security;
 using FocusGuard.Domain.Sessions;
+using FocusGuard.Domain.Websites;
 using Microsoft.Data.Sqlite;
 
 namespace FocusGuard.Infrastructure.Persistence;
@@ -55,6 +56,28 @@ internal static class SqliteMapping
         }
 
         return new ApplicationRule(ReadGuid(reader, idOrdinal), path!, reader.GetString(nameOrdinal), ReadNullableString(reader, shortcutOrdinal));
+    }
+
+    /// <summary>Lê uma regra de site (id, host, subdomínios, caminho, exceção); inválida → <c>null</c>.</summary>
+    public static WebsiteRule? ReadWebsiteRule(SqliteDataReader reader, int firstOrdinal)
+    {
+        var host = reader.GetString(firstOrdinal + 1);
+        var path = reader.GetString(firstOrdinal + 3);
+        if (!WebsitePattern.IsNormalizedHost(host) || !WebsitePattern.IsNormalizedPath(path))
+        {
+            return null;
+        }
+
+        return new WebsiteRule(ReadGuid(reader, firstOrdinal), host, reader.GetInt64(firstOrdinal + 2) != 0, path, reader.GetInt64(firstOrdinal + 4) != 0);
+    }
+
+    public static void AddWebsiteRuleValues(this SqliteParameterCollection parameters, WebsiteRule rule)
+    {
+        parameters.AddValue("$ruleId", ToDb(rule.Id));
+        parameters.AddValue("$host", rule.Host);
+        parameters.AddValue("$subdomains", rule.IncludeSubdomains ? 1 : 0);
+        parameters.AddValue("$path", rule.Path);
+        parameters.AddValue("$exception", rule.IsException ? 1 : 0);
     }
 
     public static void AddValue(this SqliteParameterCollection parameters, string name, object? value) =>

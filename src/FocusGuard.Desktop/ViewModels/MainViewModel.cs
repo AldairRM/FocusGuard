@@ -13,6 +13,7 @@ using FocusGuard.Application.Rules;
 using FocusGuard.Application.Schedules;
 using FocusGuard.Application.Sessions;
 using FocusGuard.Desktop.Services;
+using FocusGuard.Infrastructure.Web;
 using FocusGuard.Domain.Sessions;
 using Microsoft.Extensions.Logging;
 
@@ -39,6 +40,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly ScheduleService _schedules;
     private readonly ScheduleRunner _runner;
     private readonly TimeProvider _time;
+    private readonly WebPipeServer _web;
     private readonly IFilePicker _filePicker;
     private readonly IDialogService _dialogs;
     private readonly ILogger<MainViewModel> _logger;
@@ -53,6 +55,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ScheduleService schedules,
         ScheduleRunner runner,
         TimeProvider time,
+        WebPipeServer web,
         IFilePicker filePicker,
         IDialogService dialogs,
         ILogger<MainViewModel> logger)
@@ -62,6 +65,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _schedules = schedules;
         _runner = runner;
         _time = time;
+        _web = web;
         _filePicker = filePicker;
         _dialogs = dialogs;
         _logger = logger;
@@ -77,8 +81,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _profiles.ProfilesChanged += OnStateChanged;
         _schedules.SchedulesChanged += OnStateChanged;
         _runner.ScheduledSessionStarted += OnScheduledSessionStarted;
+        _web.ConnectionsChanged += OnWebConnectionsChanged;
 
         RefreshAll();
+        RefreshExtensionStatus();
         SelectedProfile = Profiles.FirstOrDefault();
     }
 
@@ -93,13 +99,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<ScheduleItem> Schedules { get; } = [];
 
+    public ObservableCollection<WebsiteRuleItem> Websites { get; } = [];
+
     public ObservableCollection<string> Activity { get; } = [];
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelectedProfile), nameof(SelectedProfileName), nameof(TrayStartLabel))]
     [NotifyCanExecuteChangedFor(
         nameof(RenameProfileCommand), nameof(DeleteProfileCommand), nameof(ChangeUnlockLevelCommand),
-        nameof(AddProgramsCommand), nameof(AddRunningProgramsCommand), nameof(StartSessionCommand), nameof(NewScheduleCommand))]
+        nameof(AddProgramsCommand), nameof(AddRunningProgramsCommand), nameof(StartSessionCommand), nameof(NewScheduleCommand), nameof(AddWebsiteCommand))]
     private ProfileItem? _selectedProfile;
 
     [ObservableProperty]
@@ -123,7 +131,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(
-        nameof(RemoveRuleCommand), nameof(ChangeUnlockLevelCommand),
+        nameof(RemoveRuleCommand), nameof(ChangeUnlockLevelCommand), nameof(RemoveWebsiteCommand),
         nameof(EditScheduleCommand), nameof(ToggleScheduleCommand), nameof(DeleteScheduleCommand))]
     private bool _isSelectedProfileLocked;
 
@@ -139,6 +147,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private bool _isBusy;
 
+    [ObservableProperty]
+    private bool _isExtensionConnected;
+
+    [ObservableProperty]
+    private string _extensionStatusText = "";
+
     public bool HasSelectedProfile => SelectedProfile is not null;
 
     public string SelectedProfileName => SelectedProfile?.Name ?? "Nenhum perfil";
@@ -146,6 +160,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool HasRules => Rules.Count > 0;
 
     public bool HasSchedules => Schedules.Count > 0;
+
+    public bool HasWebsites => Websites.Count > 0;
+
+    public string ProgramsTabHeader => $"Programas ({Rules.Count})";
+
+    public string SitesTabHeader => $"Sites ({Websites.Count})";
 
     public bool HasSessions => Sessions.Count > 0;
 
@@ -366,6 +386,65 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         });
     }
 
+    // ---------- Sites ----------
+
+    [RelayCommand(CanExecute = nameof(HasSelectedProfile))]
+    private void AddWebsite()
+    {
+        var profile = SelectedProfile!;
+        var choice = _dialogs.AddWebsite(profile.Name);
+        if (choice is null)
+        {
+            return;
+        }
+
+        TryRun(() =>
+        {
+            var result = _profiles.AddWebsiteRule(profile.Id, choice.Pattern, choice.IncludeSubdomains, choice.IsException);
+            FeedbackMessage = result.Succeeded
+                ? $"{(result.Rule!.IsException ? "Exceção" : "Site")} “{result.Rule.Pattern}” adicionado." +
+                  (IsSelectedProfileActive ? " Vale a partir da próxima sessão." : "") +
+                  (_web.ConnectedClients == 0 ? " A extensão do Brave ainda não está conectada (veja o README)." : "")
+                : Describe(result);
+        });
+    }
+
+    private bool CanRemoveWebsite(WebsiteRuleItem? item) => item is not null && !(IsSelectedProfileLocked && !item.IsException);
+
+    [RelayCommand(CanExecute = nameof(CanRemoveWebsite))]
+    private void RemoveWebsite(WebsiteRuleItem? item)
+    {
+        var profile = SelectedProfile;
+        if (item is null || profile is null)
+        {
+            return;
+        }
+
+        TryRun(() =>
+        {
+            var result = _profiles.RemoveWebsiteRule(profile.Id, item.Id);
+            FeedbackMessage = result.Succeeded
+                ? IsSelectedProfileActive
+                    ? "Site removido do perfil. A sessão em andamento continua com as regras do início."
+                    : "Site removido."
+                : Describe(result);
+        });
+    }
+
+    private void OnWebConnectionsChanged(object? sender, EventArgs e) => _dispatcher.BeginInvoke(RefreshExtensionStatus);
+
+    private void RefreshExtensionStatus()
+    {
+        var count = _web.ConnectedClients;
+        IsExtensionConnected = count > 0;
+        ExtensionStatusText = count switch
+        {
+            0 => "Extensão do Brave: não conectada",
+            1 => "Extensão do Brave: conectada",
+            _ => $"Extensão do Brave: conectada ({count} conexões)",
+        };
+    }
+
     // ---------- Rotinas ----------
 
     [RelayCommand(CanExecute = nameof(HasSelectedProfile))]
@@ -383,7 +462,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var result = _schedules.Add(profile.Id, choice.Days, choice.Start, choice.End);
             FeedbackMessage = result.Succeeded
                 ? $"Rotina criada: {ScheduleText.Days(choice.Days)}, {ScheduleText.Interval(result.Schedule!)}."
-                    + (profile.Profile.ApplicationRules.Count == 0 ? " Adicione programas ao perfil para que ela bloqueie algo." : "")
+                    + (!profile.Profile.HasBlockingRules ? " Adicione programas ou sites ao perfil para que ela bloqueie algo." : "")
                 : Describe(result.Error);
         });
     }
@@ -496,7 +575,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private bool CanStartSession() =>
         SelectedProfile is { } profile
         && !IsSelectedProfileActive
-        && profile.Profile.ApplicationRules.Count > 0
+        && profile.Profile.HasBlockingRules
         && DurationMinutes is >= MinDurationMinutes and <= MaxDurationMinutes;
 
     [RelayCommand(CanExecute = nameof(CanStartSession))]
@@ -514,10 +593,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             var session = result.Session!;
             FeedbackMessage = null;
-            AddActivity($"Sessão “{session.ProfileName}” iniciada por {DurationMinutes} min ({session.Rules.Rules.Count} programa(s), nível {UnlockLevelText.Name(session.UnlockPolicy.Level)}).");
+            var sites = session.WebsiteRules.Count(r => !r.IsException);
+            AddActivity($"Sessão “{session.ProfileName}” iniciada por {DurationMinutes} min ({session.Rules.Rules.Count} programa(s), {sites} site(s), nível {UnlockLevelText.Name(session.UnlockPolicy.Level)}).");
             NotificationRequested?.Invoke(this, new NotificationEventArgs(
                 "Sessão de foco iniciada",
-                $"{session.ProfileName}: {session.Rules.Rules.Count} programa(s) bloqueado(s) até {session.EndsAtUtc.ToLocalTime():HH:mm}."));
+                $"{session.ProfileName}: {session.Rules.Rules.Count} programa(s) e {sites} site(s) bloqueados até {session.EndsAtUtc.ToLocalTime():HH:mm}."));
         });
     }
 
@@ -678,6 +758,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
 
             OnPropertyChanged(nameof(HasRules));
+            OnPropertyChanged(nameof(ProgramsTabHeader));
+        }
+
+        var websites = item?.Profile.WebsiteRules ?? [];
+        if (!websites.Select(r => r.Id).SequenceEqual(Websites.Select(r => r.Id)))
+        {
+            Websites.Clear();
+            foreach (var rule in websites)
+            {
+                Websites.Add(new WebsiteRuleItem(rule));
+            }
+
+            OnPropertyChanged(nameof(HasWebsites));
+            OnPropertyChanged(nameof(SitesTabHeader));
         }
 
         var session = item is null ? null : _focus.FindActiveSessionForProfile(item.Id);
@@ -701,6 +795,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(TrayStartLabel));
         StartSessionCommand.NotifyCanExecuteChanged();
         RemoveRuleCommand.NotifyCanExecuteChanged();
+        RemoveWebsiteCommand.NotifyCanExecuteChanged();
         EditScheduleCommand.NotifyCanExecuteChanged();
         ToggleScheduleCommand.NotifyCanExecuteChanged();
         DeleteScheduleCommand.NotifyCanExecuteChanged();
@@ -766,6 +861,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _ => error.ToString(),
     };
 
+    private static string Describe(WebsiteRuleResult result) => result.Error switch
+    {
+        WebsiteRuleError.ProfileNotFound => "O perfil não existe mais.",
+        WebsiteRuleError.RuleNotFound => "O site não está mais no perfil.",
+        WebsiteRuleError.InvalidPattern => result.Detail ?? "Endereço inválido.",
+        WebsiteRuleError.AlreadyRegistered => $"“{result.Rule?.Pattern}” já está neste perfil.",
+        WebsiteRuleError.BlockedByStrictSession =>
+            "Há uma sessão rigorosa ativa neste perfil: criar exceções ou remover sites bloqueados fica bloqueado até o fim.",
+        _ => result.Error.ToString(),
+    };
+
     private static string Describe(ScheduleError error) => error switch
     {
         ScheduleError.NotFound => "A rotina não existe mais.",
@@ -815,5 +921,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _profiles.ProfilesChanged -= OnStateChanged;
         _schedules.SchedulesChanged -= OnStateChanged;
         _runner.ScheduledSessionStarted -= OnScheduledSessionStarted;
+        _web.ConnectionsChanged -= OnWebConnectionsChanged;
     }
 }

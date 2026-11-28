@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>FocusGuard</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="popup">
+  <h1>FocusGuard</h1>
+  <p id="status" class="status" role="status"></p>
+  <p id="error" class="note"></p>
+  <p id="truncated" class="note" hidden>Há regras demais; algumas combinações de exceções não puderam ser aplicadas.</p>
+  <h2>Bloqueando agora</h2>
+  <ul id="sessions"></ul>
+  <p id="empty" class="note">Nenhuma sessão com sites ativa.</p>
+  <button type="button" id="reconnect">Reconectar</button>
+  <p class="note">As regras vêm do aplicativo FocusGuard. Esta extensão não envia dados a nenhum servidor.</p>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

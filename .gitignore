@@ -28,3 +28,6 @@ logs/
 *.db
 *.db-shm
 *.db-wal
+
+## Extensão: saída dos testes
+extension/.test-build/

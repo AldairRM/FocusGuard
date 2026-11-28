@@ -20,6 +20,8 @@
     <ProjectReference Include="..\..\src\FocusGuard.Infrastructure\FocusGuard.Infrastructure.csproj" />
     <!-- Copia o executável descartável para a pasta de saída dos testes. -->
     <ProjectReference Include="..\FocusGuard.TestTarget\FocusGuard.TestTarget.csproj" />
+    <!-- Copia o NativeHost para testar o executável real (stdin/stdout + Named Pipe). -->
+    <ProjectReference Include="..\..\src\FocusGuard.NativeHost\FocusGuard.NativeHost.csproj" />
   </ItemGroup>
 
 </Project>

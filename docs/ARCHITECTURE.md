@@ -12,6 +12,8 @@ Desktop (WPF) ──► Infrastructure (Windows, SQLite, log) ──► Applicat
 | `FocusGuard.Domain` (`net9.0`) | Regras puras: `ExecutablePath`, `ApplicationRule(Set)`, `ProtectedExecutables`, `Profile`, `Schedule` (rotina semanal, ocorrências em UTC), `FocusSession` (snapshot), `UnlockPolicy`/`UnlockLevel`, `PasswordHash` (PBKDF2). Sem WPF, SQLite ou APIs do Windows. | — |
 | `FocusGuard.Application` (`net9.0`) | `BlockingEngine` (várias sessões), `FocusService` (sessões e desbloqueio), `ProfileService` (perfis/regras), `ScheduleService` (rotinas), `ScheduleRunner` (inicia sessões de rotina), `RuleRegistrationService`; portas `IProcessMonitor`, `IProcessController`, `IExecutableResolver`, `IProfileRepository`, `ISessionRepository`, `IScheduleRepository`. | Domain, Logging.Abstractions |
 | `FocusGuard.Infrastructure` (`net9.0-windows`) | `WmiProcessMonitor`, `WindowsProcessController` (Win32), `WindowsExecutableResolver` (COM ShellLink), `SqliteDatabase` + repositórios, `FileLoggerProvider`, `FocusGuardPaths`; `AddFocusGuardEngine()` para DI. | Application, System.Management, Microsoft.Data.Sqlite |
+| `FocusGuard.NativeHost` (`net9.0`, console) | Host de Native Messaging: stdin/stdout ↔ Named Pipe, valida mensagens. | Application |
+| `extension/` (TypeScript, MV3) | Extensão do Brave: DNR, página de bloqueio, SPA/abas abertas, popup. | — (contrato JSON) |
 | `FocusGuard.Desktop` (`net9.0-windows`, WPF) | View models (CommunityToolkit.Mvvm), janela, diálogos, bandeja (Hardcodet.NotifyIcon.Wpf), instância única. | Infrastructure |
 
 O motor (`BlockingEngine` + `FocusService` + `ProfileService` + `ScheduleService`/`ScheduleRunner`) não conhece a UI: na Etapa 1–2 roda
@@ -91,6 +93,66 @@ frequência no motor.
   rigorosa ativa do perfil. Mudanças valem para as próximas ocorrências (a sessão em andamento usa o
   snapshot).
 
+## Sites e extensão do Brave (Etapa 3)
+
+```text
+Brave (extensão MV3) ⇄ Native Messaging (stdin/stdout) ⇄ FocusGuard.NativeHost.exe ⇄ Named Pipe ⇄ FocusGuard (motor)
+```
+
+- **Regras**:
+  - `WebsiteRule` (Domain): host normalizado (minúsculas, IDN→ASCII, sem `www.`), subdomínios
+    sim/não, prefixo de caminho e exceção;
+  - `WebsitePattern.TryParse` valida o texto digitado;
+  - as regras ficam no perfil (`website_rules`, migração v3) e na sessão (`session_website_rules`,
+    snapshot);
+  - uma sessão precisa de um programa **ou** de um site bloqueado.
+- **Contrato** (`Application/Web/WebProtocol.cs`, versão 1):
+  - JSON UTF-8 com prefixo de 32 bits little-endian, igual no Native Messaging e no pipe;
+  - pedidos (≤ 64 KB): `hello` e `getState`. Respostas (≤ 1 MB): `hello`, `state`, `status`, `error`;
+  - **não existe comando de escrita**: a extensão não encerra sessões nem altera regras.
+- **Motor** (`WebBridge` + `WebPipeServer`, no processo desktop até a Etapa 4):
+  - pipe `FocusGuard.Web.v1` com `PipeOptions.CurrentUserOnly`, até 8 clientes e buffers de 64 KB
+    (com buffer zero, escritas simultâneas nos dois lados travavam);
+  - mensagem malformada encerra a conexão;
+  - a cada início ou fim de sessão, o estado é enviado a todos os clientes;
+  - sem portas TCP.
+- **NativeHost**:
+  - repassa os pedidos válidos e o estado; stdout é exclusivo do protocolo, logs vão em UTF-8 para
+    stderr;
+  - sem o FocusGuard aberto, envia `status: connected=false` e reconecta a cada 3 s;
+  - frame inválido (tamanho) → erro e saída com código 1; stdin fechado → saída 0;
+  - `allowed_origins` restringe ao ID fixo da extensão.
+- **Extensão** (`extension/`, TypeScript sem bundler):
+  - `rules.ts`: correspondência e precedência. Uma URL é bloqueada se alguma sessão ativa tem bloqueio
+    correspondente **e** nenhuma exceção da **mesma** sessão corresponde.
+  - **Compilação para DNR**:
+    - os padrões das regras são fechados por interseção (host mais específico × caminho mais longo);
+    - cada padrão vira uma regra `redirect` ou `allow` com prioridade igual à sua especificidade;
+    - o padrão mais específico que corresponde a uma URL determina exatamente quais regras originais
+      correspondem, então a decisão do DNR é sempre a correta;
+    - uma exceção de um perfil nunca libera o bloqueio de outro, mesmo com `allow` (que no DNR é
+      global);
+    - os testes simulam o DNR e comparam com a regra de precedência;
+    - a regex RE2 corresponde à URL inteira, e o redirect usa `regexSubstitution` para levar a URL
+      original no fragmento da página de bloqueio;
+    - a atualização é atômica (remove todas e adiciona todas) e os IDs são determinísticos;
+    - o limite é de 1.000 regras; ao truncar, mantém os bloqueios mais gerais.
+  - `background.ts` (service worker):
+    - mantém a porta nativa (que também mantém o worker vivo) e reconecta com backoff de 2 s a
+      60 s, mais um alarme de 1 min;
+    - guarda o último estado válido em `chrome.storage.local`;
+    - um alarme no próximo fim de sessão reaplica as regras, o que libera os sites mesmo
+      desconectado;
+    - SPAs (`webNavigation.onHistoryStateUpdated`), abas já abertas (verificadas ao aplicar regras)
+      e `onCommitted` como rede de segurança redirecionam com `tabs.update`.
+  - `protocol.ts` valida tudo o que chega; um estado inválido é descartado inteiro.
+  - `blocked.html` mostra perfil, tipo (sessão/rotina), horário e contagem, e volta ao endereço
+    original quando a sessão termina.
+- **ID fixo**:
+  - `key` (chave pública RSA) no manifesto → ID `bahlafldgojiijhcpplonckaegaepgnj`;
+  - a chave privada não foi guardada (desnecessária para extensão não empacotada);
+  - registro do host por `installer/register-native-host.ps1` (HKCU).
+
 ## Níveis de desbloqueio (validados no `FocusService`, não na UI)
 
 `BlockingEngine.End` é `internal`: a UI só consegue encerrar uma sessão por
@@ -118,7 +180,7 @@ bloqueados.
 - Recuperação: se o arquivo não abre, o app oferece movê-lo para `focusguard.db.corrompido-<data>`
   e criar um novo (nada é apagado).
 
-Esquema (v1 + v2):
+Esquema (v1 + v2 + v3):
 
 | Tabela | Conteúdo |
 |---|---|
@@ -127,9 +189,11 @@ Esquema (v1 + v2):
 | `focus_sessions` | snapshot: nome do perfil, início/fim UTC, nível e hash da senha, fim real e motivo. `profile_id` vira NULL se o perfil for excluído (histórico preservado). |
 | `session_application_rules` | regras copiadas no início da sessão. |
 | `schedules` (v2) | rotinas: perfil (exclusão em cascata), `days` (bitmask), `start_minute`/`end_minute` locais, `is_enabled`. |
+| `website_rules` (v3) | sites do perfil: host, `include_subdomains`, `path`, `is_exception`; índice único por alvo; cascata com o perfil. |
+| `session_website_rules` (v3) | sites copiados no início da sessão. |
 | `focus_sessions` (v2) | + `schedule_id`, `occurrence_start_utc` (sem FK, preserva histórico); `kind` = 1 para rotina. |
 
-`WebsiteRule` entra em migração da Etapa 3. Dados ilegíveis são tratados de
+`UsageRecord` só entra quando houver limites diários (Etapa 5). Dados ilegíveis são tratados de
 forma conservadora: nível desconhecido ou hash de senha corrompido → sessão tratada como Rigorosa
 (não encerra antes, mas expira normalmente).
 
@@ -171,4 +235,7 @@ registrados (`PasswordHash.ToString()` devolve só o nome do algoritmo).
 | Log em arquivo próprio (sem Serilog) | Requisito simples (rotação por tamanho) sem nova dependência. |
 | Rotina = sessão com origem (rotina + ocorrência) | Reaproveita motor, snapshot, níveis e restauração; a origem impede reinício da ocorrência. |
 | Horários de rotina em hora local, ocorrências em UTC | O usuário pensa em "9h às 18h"; persistir/comparar em UTC evita ambiguidades. |
+| Extensão só leitura; contrato JSON com framing de 32 bits também no pipe | O motor continua a autoridade; um único framing para validar. |
+| DNR compilado por fecho de interseção + prioridade por especificidade | Precedência por perfil exata mesmo com `allow` global do DNR. |
+| TypeScript 5.9.3 (não 7.x) e `@types/chrome` 0.3.7, sem bundler | Versões maduras e fixadas; módulos ES nativos no service worker. |
 | PBKDF2-SHA256 600k (BCL) | Algoritmo apropriado disponível sem dependências; parâmetros no próprio hash permitem evoluir. |

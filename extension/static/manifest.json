@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "FocusGuard",
+  "version": "0.3.0",
+  "description": "Bloqueia sites durante as sessões de foco do FocusGuard (aplicativo local, sem servidor).",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnwgWbtFdckTqnQtqqhkdVLJnrZKLEX0ppZ2aPGoIHEE3+g7sepdnLpEWxYvyIIfDhGBp2cHGacILHAtiT0t+LzqS4ADA4z05xKLGNzpBxRtPN3dC3Z7/jMedlOCmmAPz0RbEyp29Vf46v3Qyd8JM0HblUtHfTRN//mT+AbslajYeL324+eKyHVBQjBFVXI9t6Hi9/Jdv8oswr2b9wsA47/gwU6aktix2uagDedEWI4A99y4i7z4ZSXsoWs8vmqqyFxn3grThJTDjCyCU115ALryvgECj5EqtLUFNqv+tD4JJZn+Tgvvd9cb7u/eyEN/DU8FdXbC6a2T6M6KkVt7gywIDAQAB",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "declarativeNetRequestWithHostAccess",
+    "nativeMessaging",
+    "storage",
+    "alarms",
+    "webNavigation"
+  ],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "FocusGuard",
+    "default_popup": "popup.html"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["blocked.html", "blocked.js", "rules.js", "store.js", "styles.css"],
+      "matches": ["http://*/*", "https://*/*"]
+    }
+  ]
+}

@@ -2,6 +2,7 @@ using FocusGuard.Application.Blocking;
 using FocusGuard.Application.Persistence;
 using FocusGuard.Domain.Applications;
 using FocusGuard.Domain.Sessions;
+using FocusGuard.Domain.Websites;
 using Microsoft.Extensions.Logging;
 using static FocusGuard.Infrastructure.Persistence.SqliteMapping;
 
@@ -55,6 +56,19 @@ public sealed class SqliteSessionRepository(SqliteDatabase database, ILogger<Sql
             command.ExecuteNonQuery();
         }
 
+        foreach (var rule in session.WebsiteRules)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO session_website_rules (session_id, rule_id, host, include_subdomains, path, is_exception)
+                VALUES ($sessionId, $ruleId, $host, $subdomains, $path, $exception);
+                """;
+            command.Parameters.AddValue("$sessionId", ToDb(session.Id));
+            command.Parameters.AddWebsiteRuleValues(rule);
+            command.ExecuteNonQuery();
+        }
+
         transaction.Commit();
         return 0;
     });
@@ -70,7 +84,8 @@ public sealed class SqliteSessionRepository(SqliteDatabase database, ILogger<Sql
                 SELECT r.rule_id, r.session_id, r.executable_path, r.display_name, r.source_shortcut_path
                 FROM session_application_rules r
                 JOIN focus_sessions s ON s.id = r.session_id
-                WHERE s.ended_at_utc IS NULL;
+                WHERE s.ended_at_utc IS NULL
+                ORDER BY r.rowid;
                 """;
             using var reader = command.ExecuteReader();
             while (reader.Read())
@@ -85,6 +100,34 @@ public sealed class SqliteSessionRepository(SqliteDatabase database, ILogger<Sql
                 if (!rulesBySession.TryGetValue(sessionId, out var list))
                 {
                     rulesBySession[sessionId] = list = [];
+                }
+
+                list.Add(rule);
+            }
+        }
+
+        var sitesBySession = new Dictionary<Guid, List<WebsiteRule>>();
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                SELECT r.rule_id, r.host, r.include_subdomains, r.path, r.is_exception, r.session_id
+                FROM session_website_rules r
+                JOIN focus_sessions s ON s.id = r.session_id
+                WHERE s.ended_at_utc IS NULL
+                ORDER BY r.rowid;
+                """;
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                if (ReadWebsiteRule(reader, 0) is not { } rule)
+                {
+                    continue;
+                }
+
+                var sessionId = ReadGuid(reader, 5);
+                if (!sitesBySession.TryGetValue(sessionId, out var list))
+                {
+                    sitesBySession[sessionId] = list = [];
                 }
 
                 list.Add(rule);
@@ -114,7 +157,8 @@ public sealed class SqliteSessionRepository(SqliteDatabase database, ILogger<Sql
                         ReadTime(reader, 4),
                         rulesBySession.GetValueOrDefault(id) ?? [],
                         ReadPolicy(reader.GetInt64(5), ReadNullableString(reader, 6)),
-                        reader.IsDBNull(7) || reader.IsDBNull(8) ? null : new ScheduleOrigin(ReadGuid(reader, 7), ReadTime(reader, 8))));
+                        reader.IsDBNull(7) || reader.IsDBNull(8) ? null : new ScheduleOrigin(ReadGuid(reader, 7), ReadTime(reader, 8)),
+                        sitesBySession.GetValueOrDefault(id) ?? []));
                 }
                 catch (Exception ex) when (ex is ArgumentException or FormatException)
                 {

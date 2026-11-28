@@ -4,6 +4,7 @@ using FocusGuard.Domain.Applications;
 using FocusGuard.Domain.Profiles;
 using FocusGuard.Domain.Schedules;
 using FocusGuard.Domain.Sessions;
+using FocusGuard.Domain.Websites;
 
 namespace FocusGuard.UnitTests.Fakes;
 
@@ -20,7 +21,7 @@ internal sealed class InMemoryProfileRepository : IProfileRepository
     public void Update(Profile profile)
     {
         var index = _profiles.FindIndex(p => p.Id == profile.Id);
-        _profiles[index] = profile.WithRules(_profiles[index].ApplicationRules);
+        _profiles[index] = profile.WithRules(_profiles[index].ApplicationRules).WithWebsiteRules(_profiles[index].WebsiteRules);
     }
 
     public bool Delete(Guid profileId) => _profiles.RemoveAll(p => p.Id == profileId) > 0;
@@ -37,6 +38,21 @@ internal sealed class InMemoryProfileRepository : IProfileRepository
         var rules = _profiles[index].ApplicationRules.Where(r => r.Id != ruleId).ToList();
         var removed = rules.Count != _profiles[index].ApplicationRules.Count;
         _profiles[index] = _profiles[index].WithRules(rules);
+        return removed;
+    }
+
+    public void AddWebsiteRule(Guid profileId, WebsiteRule rule)
+    {
+        var index = _profiles.FindIndex(p => p.Id == profileId);
+        _profiles[index] = _profiles[index].WithWebsiteRules([.. _profiles[index].WebsiteRules, rule]);
+    }
+
+    public bool RemoveWebsiteRule(Guid profileId, Guid ruleId)
+    {
+        var index = _profiles.FindIndex(p => p.Id == profileId);
+        var rules = _profiles[index].WebsiteRules.Where(r => r.Id != ruleId).ToList();
+        var removed = rules.Count != _profiles[index].WebsiteRules.Count;
+        _profiles[index] = _profiles[index].WithWebsiteRules(rules);
         return removed;
     }
 }

@@ -1,5 +1,6 @@
 using FocusGuard.Domain.Applications;
 using FocusGuard.Domain.Profiles;
+using FocusGuard.Domain.Websites;
 
 namespace FocusGuard.Application.Persistence;
 
@@ -20,6 +21,10 @@ public interface IProfileRepository
     void AddApplicationRule(Guid profileId, ApplicationRule rule);
 
     bool RemoveApplicationRule(Guid profileId, Guid ruleId);
+
+    void AddWebsiteRule(Guid profileId, WebsiteRule rule);
+
+    bool RemoveWebsiteRule(Guid profileId, Guid ruleId);
 }
 
 /// <summary>Falha ao ler ou gravar dados locais (arquivo bloqueado, corrompido, disco cheio…).</summary>

@@ -1,0 +1,163 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f3f5f9;
+  --card: #ffffff;
+  --border: #e2e6ee;
+  --text: #111827;
+  --muted: #4b5563;
+  --danger: #b91c1c;
+  --ok: #047857;
+  --warn: #92400e;
+  font-family: "Segoe UI", system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111827;
+    --card: #1f2937;
+    --border: #374151;
+    --text: #f9fafb;
+    --muted: #d1d5db;
+    --danger: #f87171;
+    --ok: #34d399;
+    --warn: #fbbf24;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+
+button {
+  font: inherit;
+  padding: 8px 18px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  cursor: pointer;
+}
+
+button:focus-visible {
+  outline: 3px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.note {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Página de bloqueio */
+body.blocked {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+.card {
+  max-width: 520px;
+  width: 100%;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 32px;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.shield {
+  font-size: 48px;
+}
+
+h1 {
+  margin: 8px 0;
+  font-size: 24px;
+}
+
+.site {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: center;
+  gap: 6px 16px;
+  margin: 20px 0;
+}
+
+dt {
+  color: var(--muted);
+  text-align: right;
+}
+
+dd {
+  margin: 0;
+  text-align: left;
+  font-weight: 600;
+}
+
+.remaining {
+  font-variant-numeric: tabular-nums;
+  color: var(--danger);
+}
+
+.url {
+  margin-top: 20px;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* Popup */
+body.popup {
+  width: 320px;
+  padding: 12px 16px;
+}
+
+body.popup h1 {
+  font-size: 18px;
+}
+
+body.popup h2 {
+  font-size: 14px;
+  margin: 12px 0 4px;
+}
+
+.status {
+  font-weight: 600;
+}
+
+.status.ok {
+  color: var(--ok);
+}
+
+.status.warn {
+  color: var(--warn);
+}
+
+.status.error {
+  color: var(--danger);
+}
+
+#sessions {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+#sessions li {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}

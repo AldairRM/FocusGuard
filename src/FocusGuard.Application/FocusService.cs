@@ -161,7 +161,7 @@ public sealed class FocusService : IDisposable
                 return new StartSessionResult(StartSessionError.AlreadyActive);
             }
 
-            if (profile.ApplicationRules.Count == 0)
+            if (!profile.HasBlockingRules)
             {
                 return new StartSessionResult(StartSessionError.NoRules);
             }

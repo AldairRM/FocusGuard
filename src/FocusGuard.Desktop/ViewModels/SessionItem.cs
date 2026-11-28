@@ -25,7 +25,9 @@ public sealed partial class SessionItem(FocusSession session) : ObservableObject
     {
         get
         {
-            var names = Session.Rules.Rules.Select(r => r.DisplayName).ToList();
+            var names = Session.Rules.Rules.Select(r => r.DisplayName)
+                .Concat(Session.WebsiteRules.Where(r => !r.IsException).Select(r => r.Pattern))
+                .ToList();
             return names.Count <= 3 ? string.Join(", ", names) : $"{string.Join(", ", names.Take(3))} e mais {names.Count - 3}";
         }
     }

@@ -1,0 +1,17 @@
+{
+  "name": "focusguard-extension",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Extensão do FocusGuard para o Brave: bloqueia sites conforme as sessões ativas do FocusGuard.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-static.mjs",
+    "typecheck": "tsc -p tsconfig.test.json --noEmit",
+    "test": "tsc -p tsconfig.test.json && node --test \".test-build/test/*.test.js\""
+  },
+  "devDependencies": {
+    "@types/chrome": "0.3.7",
+    "@types/node": "24.19.2",
+    "typescript": "5.9.3"
+  }
+}

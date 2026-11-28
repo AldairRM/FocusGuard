@@ -23,7 +23,9 @@ public sealed partial class ProfileItem(Profile profile, bool hasActiveSession) 
         {
             var count = Profile.ApplicationRules.Count;
             var programs = count == 1 ? "1 programa" : $"{count} programas";
-            return $"{programs} · {UnlockLevelText.Name(Profile.UnlockPolicy.Level)}";
+            var sites = Profile.WebsiteRules.Count(r => !r.IsException);
+            var sitesText = sites == 0 ? "" : sites == 1 ? " · 1 site" : $" · {sites} sites";
+            return $"{programs}{sitesText} · {UnlockLevelText.Name(Profile.UnlockPolicy.Level)}";
         }
     }
 
