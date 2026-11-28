@@ -16,6 +16,7 @@ public sealed class TrayIconService : IDisposable
     private readonly TaskbarIcon _icon;
     private readonly MenuItem _statusItem;
     private readonly MenuItem _startItem;
+    private readonly MenuItem _endItem;
 
     public TrayIconService(MainViewModel viewModel)
     {
@@ -26,7 +27,9 @@ public sealed class TrayIconService : IDisposable
 
         _statusItem = new MenuItem { IsEnabled = false };
         _startItem = new MenuItem { Command = viewModel.StartSessionCommand };
-        var endItem = new MenuItem { Header = "_Encerrar sessão", Command = viewModel.EndSessionCommand };
+        // Encerrar pode exigir desafio (espera, texto, senha): sempre pelo painel.
+        _endItem = new MenuItem { Header = "_Encerrar sessão…" };
+        _endItem.Click += (_, _) => OpenRequested?.Invoke(this, EventArgs.Empty);
 
         var exitItem = new MenuItem { Header = "_Sair do FocusGuard" };
         exitItem.Click += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
@@ -36,7 +39,7 @@ public sealed class TrayIconService : IDisposable
         menu.Items.Add(new Separator());
         menu.Items.Add(_statusItem);
         menu.Items.Add(_startItem);
-        menu.Items.Add(endItem);
+        menu.Items.Add(_endItem);
         menu.Items.Add(new Separator());
         menu.Items.Add(exitItem);
         menu.Opened += (_, _) => RefreshMenu();
@@ -66,7 +69,7 @@ public sealed class TrayIconService : IDisposable
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(MainViewModel.TrayStatusText) or nameof(MainViewModel.IsSessionActive))
+        if (e.PropertyName is nameof(MainViewModel.TrayStatusText) or nameof(MainViewModel.HasActiveSessions))
         {
             Refresh();
         }
@@ -74,19 +77,22 @@ public sealed class TrayIconService : IDisposable
 
     private void Refresh()
     {
-        var icon = _viewModel.IsSessionActive ? ActiveIcon : IdleIcon;
+        var icon = _viewModel.HasActiveSessions ? ActiveIcon : IdleIcon;
         if (!ReferenceEquals(_icon.IconSource, icon))
         {
             _icon.IconSource = icon;
         }
 
-        _icon.ToolTipText = $"FocusGuard — {_viewModel.TrayStatusText}";
+        // A dica da bandeja é limitada a 127 caracteres pelo Windows.
+        var tip = $"FocusGuard — {_viewModel.TrayStatusText}";
+        _icon.ToolTipText = tip.Length <= 120 ? tip : tip[..119] + "…";
     }
 
     private void RefreshMenu()
     {
         _statusItem.Header = $"Estado: {_viewModel.TrayStatusText}";
-        _startItem.Header = _viewModel.StartSessionLabel;
+        _startItem.Header = _viewModel.TrayStartLabel;
+        _endItem.IsEnabled = _viewModel.HasActiveSessions;
     }
 
     private static BitmapImage LoadIcon(string name)

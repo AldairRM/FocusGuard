@@ -1,14 +1,19 @@
-using System.IO;
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.IO;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using FocusGuard.Application;
 using FocusGuard.Application.Blocking;
+using FocusGuard.Application.Persistence;
 using FocusGuard.Application.Processes;
+using FocusGuard.Application.Profiles;
 using FocusGuard.Application.Rules;
+using FocusGuard.Application.Sessions;
 using FocusGuard.Desktop.Services;
+using FocusGuard.Domain.Sessions;
+using Microsoft.Extensions.Logging;
 
 namespace FocusGuard.Desktop.ViewModels;
 
@@ -29,15 +34,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private static readonly TimeSpan NotificationCooldown = TimeSpan.FromSeconds(10);
 
     private readonly FocusService _focus;
+    private readonly ProfileService _profiles;
     private readonly IFilePicker _filePicker;
+    private readonly IDialogService _dialogs;
+    private readonly ILogger<MainViewModel> _logger;
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _countdown;
     private readonly Dictionary<Guid, DateTime> _lastNotificationByRule = [];
 
-    public MainViewModel(FocusService focus, IFilePicker filePicker)
+    public MainViewModel(FocusService focus, ProfileService profiles, IFilePicker filePicker, IDialogService dialogs, ILogger<MainViewModel> logger)
     {
         _focus = focus;
+        _profiles = profiles;
         _filePicker = filePicker;
+        _dialogs = dialogs;
+        _logger = logger;
         _dispatcher = Dispatcher.CurrentDispatcher;
 
         // Timer apenas de exibição; a expiração é decidida pelo motor.
@@ -47,27 +58,32 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _focus.StateChanged += OnStateChanged;
         _focus.ProcessBlocked += OnProcessBlocked;
         _focus.SessionEnded += OnSessionEnded;
+        _profiles.ProfilesChanged += OnStateChanged;
 
-        RefreshState();
+        RefreshAll();
+        SelectedProfile = Profiles.FirstOrDefault();
     }
 
     /// <summary>Pedido de notificação ao usuário (exibido pela bandeja).</summary>
     public event EventHandler<NotificationEventArgs>? NotificationRequested;
 
+    public ObservableCollection<ProfileItem> Profiles { get; } = [];
+
     public ObservableCollection<RuleItem> Rules { get; } = [];
+
+    public ObservableCollection<SessionItem> Sessions { get; } = [];
 
     public ObservableCollection<string> Activity { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(StatusText), nameof(CanEditRules))]
-    [NotifyCanExecuteChangedFor(nameof(StartSessionCommand), nameof(EndSessionCommand), nameof(AddProgramsCommand), nameof(RemoveRuleCommand))]
-    private bool _isSessionActive;
+    [NotifyPropertyChangedFor(nameof(HasSelectedProfile), nameof(SelectedProfileName), nameof(TrayStartLabel))]
+    [NotifyCanExecuteChangedFor(
+        nameof(RenameProfileCommand), nameof(DeleteProfileCommand), nameof(ChangeUnlockLevelCommand),
+        nameof(AddProgramsCommand), nameof(AddRunningProgramsCommand), nameof(StartSessionCommand))]
+    private ProfileItem? _selectedProfile;
 
     [ObservableProperty]
-    private string _remainingText = FormatRemaining(TimeSpan.FromMinutes(5));
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(StartSessionLabel))]
+    [NotifyPropertyChangedFor(nameof(StartSessionLabel), nameof(TrayStartLabel))]
     [NotifyCanExecuteChangedFor(nameof(StartSessionCommand))]
     private int _durationMinutes = 5;
 
@@ -78,61 +94,255 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private bool _isUsingFallbackPolling;
 
     [ObservableProperty]
-    private string _sessionEndsAtText = "";
+    [NotifyPropertyChangedFor(nameof(StatusText))]
+    private bool _hasActiveSessions;
 
-    public bool CanEditRules => !IsSessionActive;
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(StartSessionCommand))]
+    private bool _isSelectedProfileActive;
 
-    public string StatusText => IsSessionActive ? "Bloqueio ativo" : "Inativo";
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RemoveRuleCommand), nameof(ChangeUnlockLevelCommand))]
+    private bool _isSelectedProfileLocked;
 
-    public string StartSessionLabel => $"Iniciar sessão ({DurationMinutes} min)";
+    [ObservableProperty]
+    private string _selectedLevelName = "";
+
+    [ObservableProperty]
+    private string _selectedLevelDescription = "";
+
+    [ObservableProperty]
+    private string? _selectedProfileNote;
+
+    [ObservableProperty]
+    private bool _isBusy;
+
+    public bool HasSelectedProfile => SelectedProfile is not null;
+
+    public string SelectedProfileName => SelectedProfile?.Name ?? "Nenhum perfil";
 
     public bool HasRules => Rules.Count > 0;
 
-    /// <summary>Texto curto para a dica da bandeja.</summary>
-    public string TrayStatusText => IsSessionActive
-        ? $"Bloqueio ativo — {RemainingText} restantes"
-        : "Inativo";
+    public bool HasSessions => Sessions.Count > 0;
 
-    [RelayCommand(CanExecute = nameof(CanEditRules))]
-    private void AddPrograms() => AddPaths(_filePicker.PickPrograms());
-
-    /// <summary>Cadastra arquivos selecionados ou arrastados para a janela.</summary>
-    public void AddPaths(IEnumerable<string> paths)
+    public string StatusText => Sessions.Count switch
     {
-        var messages = new List<string>();
-        var added = 0;
+        0 => "Inativo",
+        1 => "Bloqueio ativo",
+        var n => $"{n} sessões ativas",
+    };
 
-        foreach (var path in paths)
+    public string StartSessionLabel => $"Iniciar sessão ({DurationMinutes} min)";
+
+    public string TrayStartLabel => SelectedProfile is null
+        ? StartSessionLabel
+        : $"Iniciar sessão: {SelectedProfile.Name} ({DurationMinutes} min)";
+
+    /// <summary>Texto curto para a dica e o menu da bandeja.</summary>
+    public string TrayStatusText => Sessions.Count == 0
+        ? "Inativo"
+        : string.Join("; ", Sessions.Select(s => $"{s.ProfileName} — {s.RemainingText} restantes"));
+
+    /// <summary>Sessões que impedem sair do FocusGuard (nível acima de Normal).</summary>
+    public IReadOnlyList<FocusSession> SessionsBlockingExit =>
+        [.. _focus.ActiveSessions.Where(s => s.UnlockPolicy.Level != UnlockLevel.Normal)];
+
+    public IReadOnlyList<FocusSession> ActiveSessions => _focus.ActiveSessions;
+
+    // ---------- Perfis ----------
+
+    [RelayCommand]
+    private void NewProfile()
+    {
+        var name = _dialogs.PromptText("Novo perfil", "Nome do perfil:", "");
+        if (name is null)
         {
-            var result = _focus.AddRule(path);
+            return;
+        }
+
+        TryRun(() =>
+        {
+            var result = _profiles.Create(name);
             if (result.Succeeded)
             {
-                added++;
+                RefreshAll();
+                SelectedProfile = Profiles.FirstOrDefault(p => p.Id == result.Profile!.Id);
+                FeedbackMessage = $"Perfil “{result.Profile!.Name}” criado.";
             }
             else
             {
-                messages.Add(Describe(result, path));
+                FeedbackMessage = Describe(result.Error);
             }
+        });
+    }
+
+    [RelayCommand(CanExecute = nameof(HasSelectedProfile))]
+    private void RenameProfile()
+    {
+        var profile = SelectedProfile!;
+        var name = _dialogs.PromptText("Renomear perfil", "Novo nome:", profile.Name);
+        if (name is null)
+        {
+            return;
         }
+
+        TryRun(() =>
+        {
+            var result = _profiles.Rename(profile.Id, name);
+            FeedbackMessage = result.Succeeded ? null : Describe(result.Error);
+        });
+    }
+
+    [RelayCommand(CanExecute = nameof(HasSelectedProfile))]
+    private void DeleteProfile()
+    {
+        var profile = SelectedProfile!;
+        if (!_dialogs.Confirm("Excluir perfil", $"Excluir o perfil “{profile.Name}” e seus programas cadastrados?"))
+        {
+            return;
+        }
+
+        TryRun(() =>
+        {
+            var result = _profiles.Delete(profile.Id);
+            if (result.Succeeded)
+            {
+                FeedbackMessage = $"Perfil “{profile.Name}” excluído.";
+                RefreshAll();
+                SelectedProfile = Profiles.FirstOrDefault();
+            }
+            else
+            {
+                FeedbackMessage = Describe(result.Error);
+            }
+        });
+    }
+
+    private bool CanChangeUnlockLevel() => HasSelectedProfile && !IsSelectedProfileLocked && !IsBusy;
+
+    [RelayCommand(CanExecute = nameof(CanChangeUnlockLevel))]
+    private async Task ChangeUnlockLevelAsync()
+    {
+        var profile = SelectedProfile!;
+        var choice = _dialogs.ChooseUnlockPolicy(profile.Name, profile.Profile.UnlockPolicy);
+        if (choice is null)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            // PBKDF2 é lento de propósito: fora da thread de UI.
+            var result = await Task.Run(() => _profiles.SetUnlockPolicy(profile.Id, choice.Level, choice.NewPassword));
+            FeedbackMessage = result.Succeeded
+                ? $"Nível de desbloqueio de “{profile.Name}”: {UnlockLevelText.Name(choice.Level)}. Vale a partir da próxima sessão."
+                : Describe(result.Error);
+        }
+        catch (StorageException ex)
+        {
+            ReportStorageError(ex);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    partial void OnIsBusyChanged(bool value) => ChangeUnlockLevelCommand.NotifyCanExecuteChanged();
+
+    partial void OnSelectedProfileChanged(ProfileItem? value) => RefreshSelectedProfile();
+
+    // ---------- Programas ----------
+
+    [RelayCommand(CanExecute = nameof(HasSelectedProfile))]
+    private void AddPrograms() => AddPaths(_filePicker.PickPrograms());
+
+    /// <summary>Cadastra arquivos selecionados ou arrastados para a janela no perfil selecionado.</summary>
+    public void AddPaths(IEnumerable<string> paths)
+    {
+        var profile = SelectedProfile;
+        if (profile is null)
+        {
+            return;
+        }
+
+        var messages = new List<string>();
+        var added = 0;
+
+        TryRun(() =>
+        {
+            foreach (var path in paths)
+            {
+                var result = _profiles.AddApplicationRule(profile.Id, path);
+                if (result.Succeeded)
+                {
+                    added++;
+                }
+                else
+                {
+                    messages.Add(Describe(result, path));
+                }
+            }
+        });
 
         if (added > 0)
         {
-            messages.Insert(0, added == 1 ? "1 programa adicionado." : $"{added} programas adicionados.");
+            var text = added == 1 ? "1 programa adicionado" : $"{added} programas adicionados";
+            messages.Insert(0, IsSelectedProfileActive ? $"{text}. Vale a partir da próxima sessão." : $"{text}.");
         }
 
-        FeedbackMessage = messages.Count == 0 ? null : string.Join(Environment.NewLine, messages);
+        if (messages.Count > 0)
+        {
+            FeedbackMessage = string.Join(Environment.NewLine, messages);
+        }
     }
+
+    [RelayCommand(CanExecute = nameof(HasSelectedProfile))]
+    private async Task AddRunningProgramsAsync()
+    {
+        var profile = SelectedProfile!;
+        IReadOnlyList<RunningApplicationCandidate> candidates;
+        try
+        {
+            candidates = await Task.Run(() => _profiles.GetRunningApplications(profile.Id));
+        }
+        catch (StorageException ex)
+        {
+            ReportStorageError(ex);
+            return;
+        }
+
+        var selected = _dialogs.PickRunningApplications(profile.Name, candidates);
+        if (selected.Count > 0)
+        {
+            AddPaths(selected);
+        }
+    }
+
+    private bool CanRemoveRule(RuleItem? item) => item is not null && !IsSelectedProfileLocked;
 
     [RelayCommand(CanExecute = nameof(CanRemoveRule))]
     private void RemoveRule(RuleItem? item)
     {
-        if (item is not null && _focus.RemoveRule(item.Id))
+        var profile = SelectedProfile;
+        if (item is null || profile is null)
         {
-            FeedbackMessage = $"{item.DisplayName} removido.";
+            return;
         }
+
+        TryRun(() =>
+        {
+            var result = _profiles.RemoveApplicationRule(profile.Id, item.Id);
+            FeedbackMessage = result.Succeeded
+                ? IsSelectedProfileActive
+                    ? $"{item.DisplayName} removido do perfil. A sessão em andamento continua bloqueando-o até o fim."
+                    : $"{item.DisplayName} removido."
+                : Describe(result.Error);
+        });
     }
 
-    private bool CanRemoveRule(RuleItem? item) => item is not null && CanEditRules;
+    // ---------- Sessões ----------
 
     [RelayCommand]
     private void SetDuration(string? minutes)
@@ -143,37 +353,84 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    private bool CanStartSession() =>
+        SelectedProfile is { } profile
+        && !IsSelectedProfileActive
+        && profile.Profile.ApplicationRules.Count > 0
+        && DurationMinutes is >= MinDurationMinutes and <= MaxDurationMinutes;
+
     [RelayCommand(CanExecute = nameof(CanStartSession))]
     private void StartSession()
     {
-        try
+        var profile = SelectedProfile!;
+        TryRun(() =>
         {
-            var session = _focus.StartTimerSession(TimeSpan.FromMinutes(DurationMinutes));
+            var result = _focus.StartTimerSession(profile.Id, TimeSpan.FromMinutes(DurationMinutes));
+            if (!result.Succeeded)
+            {
+                FeedbackMessage = Describe(result.Error);
+                return;
+            }
+
+            var session = result.Session!;
             FeedbackMessage = null;
-            AddActivity($"Sessão iniciada por {DurationMinutes} min ({session.Rules.Rules.Count} programa(s)).");
+            AddActivity($"Sessão “{session.ProfileName}” iniciada por {DurationMinutes} min ({session.Rules.Rules.Count} programa(s), nível {UnlockLevelText.Name(session.UnlockPolicy.Level)}).");
             NotificationRequested?.Invoke(this, new NotificationEventArgs(
                 "Sessão de foco iniciada",
-                $"{session.Rules.Rules.Count} programa(s) bloqueado(s) até {session.EndsAtUtc.ToLocalTime():HH:mm}."));
-        }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
-        {
-            FeedbackMessage = ex.Message;
-        }
+                $"{session.ProfileName}: {session.Rules.Rules.Count} programa(s) bloqueado(s) até {session.EndsAtUtc.ToLocalTime():HH:mm}."));
+        });
     }
 
-    private bool CanStartSession() =>
-        !IsSessionActive && HasRules && DurationMinutes is >= MinDurationMinutes and <= MaxDurationMinutes;
+    [RelayCommand]
+    private void EndSession(SessionItem? item)
+    {
+        var session = item is null ? null : _focus.FindSession(item.Id);
+        if (session is null)
+        {
+            return;
+        }
 
-    [RelayCommand(CanExecute = nameof(IsSessionActive))]
-    private void EndSession() => _focus.EndSession();
+        if (!session.UnlockPolicy.AllowsEarlyEnd)
+        {
+            _dialogs.ShowMessage(
+                "Sessão rigorosa",
+                $"A sessão “{session.ProfileName}” é rigorosa e não pode ser encerrada antes do fim ({session.EndsAtUtc.ToLocalTime():HH:mm}).");
+            return;
+        }
 
-    private void OnStateChanged(object? sender, EventArgs e) => _dispatcher.BeginInvoke(RefreshState);
+        _dialogs.RunUnlock(_focus, session);
+    }
+
+    /// <summary>Notifica restauração de sessões ao abrir o app.</summary>
+    public void ReportRestoredSessions(IReadOnlyList<FocusSession> restored)
+    {
+        if (restored.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var session in restored)
+        {
+            AddActivity($"Sessão “{session.ProfileName}” retomada; termina às {session.EndsAtUtc.ToLocalTime():HH:mm}.");
+        }
+
+        NotificationRequested?.Invoke(this, new NotificationEventArgs(
+            "Sessões retomadas",
+            restored.Count == 1 ? "1 sessão de foco continua ativa." : $"{restored.Count} sessões de foco continuam ativas."));
+    }
+
+    // ---------- Eventos do motor ----------
+
+    private void OnStateChanged(object? sender, EventArgs e) => _dispatcher.BeginInvoke(RefreshAll);
 
     private void OnSessionEnded(object? sender, SessionEndedEventArgs e) => _dispatcher.BeginInvoke(() =>
     {
         var message = e.Reason == SessionEndReason.Expired
-            ? "Sessão concluída. Os programas foram liberados."
-            : "Sessão encerrada antes do fim. Os programas foram liberados.";
+            ? $"Sessão “{e.Session.ProfileName}” concluída."
+            : $"Sessão “{e.Session.ProfileName}” encerrada antes do fim.";
+        var remaining = _focus.ActiveSessions.Count;
+        message += remaining == 0 ? " Os programas foram liberados." : " Programas de outras sessões ativas continuam bloqueados.";
+
         AddActivity(message);
         NotificationRequested?.Invoke(this, new NotificationEventArgs("FocusGuard", message));
     });
@@ -197,31 +454,64 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         _lastNotificationByRule[e.Rule.Id] = now;
-        var remaining = _focus.RemainingTime;
-        var suffix = remaining is null ? "" : $" Tempo restante: {FormatRemaining(remaining.Value)}.";
+        var session = _focus.ActiveSessions.Where(s => s.Rules.Match(e.Rule.ExecutablePath.Value) is not null)
+            .MaxBy(s => s.EndsAtUtc);
+        var suffix = session is null ? "" : $" Liberado às {session.EndsAtUtc.ToLocalTime():HH:mm}.";
         NotificationRequested?.Invoke(this, new NotificationEventArgs("Programa bloqueado", message + suffix, warning));
     });
 
-    private void RefreshState()
-    {
-        var rules = _focus.Rules;
-        if (!rules.Select(r => r.Id).SequenceEqual(Rules.Select(r => r.Id)))
-        {
-            Rules.Clear();
-            foreach (var rule in rules)
-            {
-                Rules.Add(new RuleItem(rule));
-            }
+    // ---------- Atualização ----------
 
-            OnPropertyChanged(nameof(HasRules));
-            StartSessionCommand.NotifyCanExecuteChanged();
+    private void RefreshAll()
+    {
+        IReadOnlyList<Domain.Profiles.Profile> profiles;
+        try
+        {
+            profiles = _profiles.GetProfiles();
+        }
+        catch (StorageException ex)
+        {
+            ReportStorageError(ex);
+            return;
         }
 
-        var session = _focus.ActiveSession;
-        IsSessionActive = session is not null;
-        SessionEndsAtText = session is null ? "" : $"Termina às {session.EndsAtUtc.ToLocalTime():HH:mm:ss}";
+        var sessions = _focus.ActiveSessions;
+        var activeProfiles = sessions.Select(s => s.ProfileId).ToHashSet();
 
-        if (IsSessionActive)
+        if (profiles.Select(p => p.Id).SequenceEqual(Profiles.Select(p => p.Id)))
+        {
+            foreach (var (item, profile) in Profiles.Zip(profiles))
+            {
+                item.Profile = profile;
+                item.HasActiveSession = activeProfiles.Contains(profile.Id);
+            }
+        }
+        else
+        {
+            var selectedId = SelectedProfile?.Id;
+            Profiles.Clear();
+            foreach (var profile in profiles)
+            {
+                Profiles.Add(new ProfileItem(profile, activeProfiles.Contains(profile.Id)));
+            }
+
+            SelectedProfile = Profiles.FirstOrDefault(p => p.Id == selectedId) ?? Profiles.FirstOrDefault();
+        }
+
+        if (!sessions.Select(s => s.Id).SequenceEqual(Sessions.Select(s => s.Id)))
+        {
+            Sessions.Clear();
+            foreach (var session in sessions)
+            {
+                Sessions.Add(new SessionItem(session));
+            }
+
+            OnPropertyChanged(nameof(HasSessions));
+            OnPropertyChanged(nameof(StatusText));
+        }
+
+        HasActiveSessions = Sessions.Count > 0;
+        if (HasActiveSessions)
         {
             _countdown.Start();
         }
@@ -231,22 +521,56 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _lastNotificationByRule.Clear();
         }
 
+        RefreshSelectedProfile();
         RefreshCountdown();
+    }
+
+    private void RefreshSelectedProfile()
+    {
+        var item = SelectedProfile;
+        var rules = item?.Profile.ApplicationRules ?? [];
+        if (!rules.Select(r => r.Id).SequenceEqual(Rules.Select(r => r.Id)))
+        {
+            Rules.Clear();
+            foreach (var rule in rules)
+            {
+                Rules.Add(new RuleItem(rule));
+            }
+
+            OnPropertyChanged(nameof(HasRules));
+        }
+
+        var session = item is null ? null : _focus.FindActiveSessionForProfile(item.Id);
+        IsSelectedProfileActive = session is not null;
+        IsSelectedProfileLocked = session?.UnlockPolicy.Level == UnlockLevel.Strict;
+
+        var level = item?.Profile.UnlockPolicy.Level ?? UnlockLevel.Normal;
+        SelectedLevelName = UnlockLevelText.Name(level);
+        SelectedLevelDescription = UnlockLevelText.Description(level);
+        SelectedProfileNote = session switch
+        {
+            null => null,
+            { UnlockPolicy.Level: UnlockLevel.Strict } =>
+                $"Sessão rigorosa ativa até {session.EndsAtUtc.ToLocalTime():HH:mm}: não é possível remover programas nem reduzir o nível. Novos programas valem para a próxima sessão.",
+            _ => $"Sessão ativa até {session.EndsAtUtc.ToLocalTime():HH:mm}. Alterações neste perfil valem a partir da próxima sessão.",
+        };
+
+        OnPropertyChanged(nameof(SelectedProfileName));
+        OnPropertyChanged(nameof(TrayStartLabel));
+        StartSessionCommand.NotifyCanExecuteChanged();
+        RemoveRuleCommand.NotifyCanExecuteChanged();
     }
 
     private void RefreshCountdown()
     {
-        RemainingText = FormatRemaining(_focus.RemainingTime ?? TimeSpan.FromMinutes(DurationMinutes));
+        var now = _focus.UtcNow;
+        foreach (var session in Sessions)
+        {
+            session.Tick(now);
+        }
+
         IsUsingFallbackPolling = _focus.IsUsingFallbackPolling;
         OnPropertyChanged(nameof(TrayStatusText));
-    }
-
-    partial void OnDurationMinutesChanged(int value)
-    {
-        if (!IsSessionActive)
-        {
-            RefreshCountdown();
-        }
     }
 
     private void AddActivity(string message)
@@ -258,15 +582,47 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private static string FormatRemaining(TimeSpan remaining)
+    private void TryRun(Action action)
     {
-        // Arredonda para cima: "00:00" só aparece quando realmente terminou.
-        var seconds = (long)Math.Ceiling(remaining.TotalSeconds);
-        var t = TimeSpan.FromSeconds(seconds);
-        return t.TotalHours >= 1
-            ? string.Create(CultureInfo.InvariantCulture, $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}")
-            : string.Create(CultureInfo.InvariantCulture, $"{t.Minutes:00}:{t.Seconds:00}");
+        try
+        {
+            action();
+        }
+        catch (StorageException ex)
+        {
+            ReportStorageError(ex);
+        }
     }
+
+    private void ReportStorageError(StorageException ex)
+    {
+        _logger.LogError(ex, "Falha de armazenamento.");
+        FeedbackMessage = $"Não foi possível salvar ou ler os dados locais. {ex.Message}";
+    }
+
+    // ---------- Mensagens ----------
+
+    private static string Describe(ProfileError error) => error switch
+    {
+        ProfileError.NotFound => "O perfil não existe mais.",
+        ProfileError.InvalidName => "Informe um nome de até 60 caracteres.",
+        ProfileError.DuplicateName => "Já existe um perfil com esse nome.",
+        ProfileError.PasswordRequired => "O nível Protegido exige uma senha.",
+        ProfileError.PasswordTooShort => "A senha deve ter pelo menos 6 caracteres.",
+        ProfileError.BlockedByStrictSession => "Há uma sessão rigorosa ativa neste perfil: alterações que enfraquecem o bloqueio ficam bloqueadas até o fim.",
+        ProfileError.HasActiveSession => "Este perfil tem uma sessão ativa. Aguarde o fim ou encerre a sessão antes de excluí-lo.",
+        ProfileError.LastProfile => "É preciso manter pelo menos um perfil.",
+        _ => error.ToString(),
+    };
+
+    private static string Describe(StartSessionError error) => error switch
+    {
+        StartSessionError.ProfileNotFound => "O perfil não existe mais.",
+        StartSessionError.NoRules => "Adicione pelo menos um programa ao perfil.",
+        StartSessionError.InvalidDuration => $"A duração deve estar entre {MinDurationMinutes} e {MaxDurationMinutes} minutos.",
+        StartSessionError.AlreadyActive => "Este perfil já tem uma sessão ativa.",
+        _ => error.ToString(),
+    };
 
     private static string Describe(RuleRegistrationResult result, string path)
     {
@@ -282,8 +638,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 $"O atalho “{file}” não aponta para um .exe (apps da Microsoft Store ainda não são suportados).",
             RuleRegistrationError.ProtectedExecutable =>
                 $"“{Path.GetFileName(result.Detail ?? path)}” é essencial ao Windows ou ao FocusGuard e não pode ser bloqueado.",
-            RuleRegistrationError.AlreadyRegistered => $"{result.Rule?.DisplayName ?? file} já está na lista.",
-            RuleRegistrationError.SessionActive => "A lista não pode ser alterada durante uma sessão.",
+            RuleRegistrationError.AlreadyRegistered => $"{result.Rule?.DisplayName ?? file} já está neste perfil.",
+            RuleRegistrationError.ProfileNotFound => "O perfil não existe mais.",
             _ => $"Caminho inválido: {path}",
         };
     }
@@ -294,5 +650,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _focus.StateChanged -= OnStateChanged;
         _focus.ProcessBlocked -= OnProcessBlocked;
         _focus.SessionEnded -= OnSessionEnded;
+        _profiles.ProfilesChanged -= OnStateChanged;
     }
 }

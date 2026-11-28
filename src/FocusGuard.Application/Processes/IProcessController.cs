@@ -14,10 +14,19 @@ public interface IProcessController
     /// for igual a <paramref name="expectedExecutablePath"/> (protege contra reutilização de PID).
     /// </summary>
     TerminationResult TryTerminate(int processId, string expectedExecutablePath);
+
+    /// <summary>
+    /// Processos do usuário com caminho legível, para o cadastro por "programas em execução".
+    /// Mais caro que <see cref="GetRunningProcesses"/>; não usar no laço de bloqueio.
+    /// </summary>
+    IReadOnlyList<RunningApplication> GetRunningApplications();
 }
 
 /// <param name="ProcessName">Nome sem extensão, como em <c>Process.ProcessName</c>.</param>
 public readonly record struct RunningProcess(int ProcessId, string ProcessName);
+
+/// <param name="HasVisibleWindow">Possui janela visível de nível superior (provável programa interativo).</param>
+public sealed record RunningApplication(int ProcessId, string ExecutablePath, bool HasVisibleWindow);
 
 public enum TerminationResult
 {

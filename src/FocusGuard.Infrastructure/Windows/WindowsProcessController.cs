@@ -41,6 +41,23 @@ public sealed class WindowsProcessController(ILogger<WindowsProcessController> l
         return result;
     }
 
+    public IReadOnlyList<RunningApplication> GetRunningApplications()
+    {
+        var windowed = NativeMethods.GetProcessIdsWithVisibleWindows();
+        var result = new List<RunningApplication>();
+        foreach (var process in GetRunningProcesses())
+        {
+            // Processos de outros usuários ou elevados não expõem o caminho; ficam de fora.
+            var path = TryGetExecutablePath(process.ProcessId);
+            if (path is not null)
+            {
+                result.Add(new RunningApplication(process.ProcessId, path, windowed.Contains(process.ProcessId)));
+            }
+        }
+
+        return result;
+    }
+
     public string? TryGetExecutablePath(int processId)
     {
         if (processId <= 4)

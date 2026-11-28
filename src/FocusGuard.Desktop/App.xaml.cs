@@ -1,10 +1,14 @@
 using System.ComponentModel;
+using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using FocusGuard.Application;
+using FocusGuard.Application.Persistence;
 using FocusGuard.Desktop.Services;
 using FocusGuard.Desktop.ViewModels;
 using FocusGuard.Infrastructure;
+using FocusGuard.Infrastructure.Logging;
+using FocusGuard.Infrastructure.Persistence;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -13,7 +17,8 @@ namespace FocusGuard.Desktop;
 
 /// <summary>
 /// Composição do protótipo: o motor roda neste processo (sem dependência da UI) e a janela
-/// apenas o controla. Fechar a janela oculta; sair pelo menu da bandeja encerra a proteção.
+/// apenas o controla. Fechar a janela oculta; sair pelo menu da bandeja suspende a proteção até
+/// o FocusGuard ser aberto de novo, quando as sessões persistidas são retomadas.
 /// </summary>
 public partial class App : System.Windows.Application
 {
@@ -37,20 +42,45 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        var paths = FocusGuardPaths.FromEnvironment();
         var builder = Host.CreateApplicationBuilder(e.Args);
         builder.Logging.ClearProviders();
+        builder.Logging.SetMinimumLevel(LogLevel.Debug);
         builder.Logging.AddDebug();
-        builder.Services.AddFocusGuardEngine();
+        builder.Logging.AddProvider(new FileLoggerProvider(new FileLoggerOptions { Directory = paths.LogDirectory }));
+        builder.Services.AddFocusGuardEngine(paths);
         builder.Services.AddSingleton<IFilePicker, FilePicker>();
+        builder.Services.AddSingleton<IDialogService, DialogService>();
         builder.Services.AddSingleton<MainViewModel>();
         builder.Services.AddSingleton<MainWindow>();
         builder.Services.AddSingleton<TrayIconService>();
         _host = builder.Build();
 
         _logger = _host.Services.GetRequiredService<ILogger<App>>();
+        _logger.LogInformation("FocusGuard iniciado. Dados em {DataDirectory}.", paths.DataDirectory);
         DispatcherUnhandledException += OnDispatcherUnhandledException;
+        SessionEnding += (_, _) => _exiting = true; // logoff/desligamento: nunca bloquear
+
+        if (!InitializeDatabase(_host.Services.GetRequiredService<SqliteDatabase>()))
+        {
+            _exiting = true;
+            Shutdown();
+            return;
+        }
+
+        IReadOnlyList<Domain.Sessions.FocusSession> restored = [];
+        try
+        {
+            restored = _host.Services.GetRequiredService<FocusService>().RestoreSessions();
+        }
+        catch (StorageException ex)
+        {
+            _logger.LogError(ex, "Falha ao restaurar sessões.");
+            MessageBox.Show($"Não foi possível retomar as sessões salvas:\n\n{ex.Message}", "FocusGuard", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
 
         _window = _host.Services.GetRequiredService<MainWindow>();
+        MainWindow = _window;
         _window.Closing += OnWindowClosing;
 
         _tray = _host.Services.GetRequiredService<TrayIconService>();
@@ -58,9 +88,56 @@ public partial class App : System.Windows.Application
         _tray.ExitRequested += (_, _) => RequestExit();
         _singleInstance.ActivationRequested += (_, _) => Dispatcher.BeginInvoke(ShowMainWindow);
 
+        _host.Services.GetRequiredService<MainViewModel>().ReportRestoredSessions(restored);
+
         if (!e.Args.Contains("--minimized", StringComparer.OrdinalIgnoreCase))
         {
             ShowMainWindow();
+        }
+    }
+
+    /// <summary>
+    /// Aplica migrações. Se o arquivo estiver corrompido ou ilegível, oferece movê-lo para um backup
+    /// (nada é apagado) e começar com um banco novo.
+    /// </summary>
+    private bool InitializeDatabase(SqliteDatabase database)
+    {
+        try
+        {
+            database.Initialize();
+            return true;
+        }
+        catch (StorageException ex)
+        {
+            _logger!.LogError(ex, "Falha ao abrir o banco de dados {Path}.", database.DatabasePath);
+
+            var answer = MessageBox.Show(
+                $"Não foi possível abrir os dados do FocusGuard:\n\n{ex.Message}\n\nArquivo: {database.DatabasePath}\n\n" +
+                "Deseja mover esse arquivo para um backup e começar com dados novos? Perfis e sessões salvos não serão carregados, " +
+                "mas o arquivo antigo será preservado ao lado do original.\n\nEscolha Não para sair sem alterar nada.",
+                "FocusGuard — dados locais",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Error,
+                MessageBoxResult.No);
+
+            if (answer != MessageBoxResult.Yes)
+            {
+                return false;
+            }
+        }
+
+        try
+        {
+            var backup = database.MoveToBackup(DateTimeOffset.Now);
+            database.Initialize();
+            MessageBox.Show($"Dados recriados. O arquivo anterior foi preservado em:\n{backup}", "FocusGuard", MessageBoxButton.OK, MessageBoxImage.Information);
+            return true;
+        }
+        catch (Exception ex) when (ex is StorageException or IOException or UnauthorizedAccessException)
+        {
+            _logger!.LogError(ex, "Falha ao recriar o banco de dados.");
+            MessageBox.Show($"Não foi possível recriar os dados:\n\n{ex.Message}", "FocusGuard", MessageBoxButton.OK, MessageBoxImage.Error);
+            return false;
         }
     }
 
@@ -98,15 +175,37 @@ public partial class App : System.Windows.Application
         }
     }
 
+    /// <summary>
+    /// Sair suspende o bloqueio, então só é permitido quando isso não contorna o nível de
+    /// desbloqueio: com sessão acima de Normal ativa, é preciso encerrá-la (ou aguardar) antes.
+    /// </summary>
     private void RequestExit()
     {
-        var focus = _host!.Services.GetRequiredService<FocusService>();
-        if (focus.ActiveSession is not null)
+        var viewModel = _host!.Services.GetRequiredService<MainViewModel>();
+        var blocking = viewModel.SessionsBlockingExit;
+        if (blocking.Count > 0)
+        {
+            ShowMainWindow();
+            var latest = blocking.MaxBy(s => s.EndsAtUtc)!;
+            MessageBox.Show(
+                _window!,
+                $"Há {(blocking.Count == 1 ? "uma sessão ativa" : $"{blocking.Count} sessões ativas")} com nível de desbloqueio acima de Normal " +
+                $"(“{latest.ProfileName}”, até {latest.EndsAtUtc.ToLocalTime():HH:mm}).\n\n" +
+                "Sair do FocusGuard suspenderia o bloqueio, por isso não é permitido agora. Encerre a sessão pelo painel " +
+                "(respeitando o nível de desbloqueio) ou aguarde o fim.",
+                "Sair do FocusGuard",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        if (viewModel.ActiveSessions.Count > 0)
         {
             ShowMainWindow();
             var answer = MessageBox.Show(
                 _window!,
-                "Há uma sessão de foco ativa. Nesta versão, sair do FocusGuard encerra a proteção e os programas bloqueados voltam a abrir normalmente.\n\nDeseja sair mesmo assim?",
+                "Há sessão de foco ativa. Se você sair, os programas deixam de ser bloqueados enquanto o FocusGuard estiver fechado. " +
+                "A sessão fica salva e é retomada (sem reiniciar a contagem) quando o FocusGuard for aberto de novo.\n\nDeseja sair mesmo assim?",
                 "Sair do FocusGuard",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning,
@@ -136,8 +235,10 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _logger?.LogInformation("FocusGuard encerrado; sessões ativas permanecem salvas.");
+
         // O container descarta os singletons em ordem inversa de criação: bandeja, view model,
-        // FocusService, BlockingEngine (encerra a sessão) e por fim o monitor WMI.
+        // serviços e BlockingEngine (para o monitor sem marcar as sessões como encerradas).
         _host?.Dispose();
         _singleInstance?.Dispose();
         base.OnExit(e);

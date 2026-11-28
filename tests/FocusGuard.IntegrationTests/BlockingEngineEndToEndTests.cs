@@ -1,6 +1,7 @@
 using FocusGuard.Application.Blocking;
 using FocusGuard.Application.Processes;
 using FocusGuard.Domain.Applications;
+using FocusGuard.Domain.Profiles;
 using FocusGuard.Domain.Sessions;
 using FocusGuard.Infrastructure.Windows;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -30,7 +31,11 @@ public sealed class BlockingEngineEndToEndTests : IDisposable
 
     private static FocusSession Session(TimeSpan duration) =>
         FocusSession.StartTimer(
-            [new ApplicationRule(Guid.NewGuid(), ExecutablePath.Create(TestTarget.ExecutablePath), "Alvo de teste")],
+            new Profile(
+                Guid.NewGuid(),
+                "Teste",
+                UnlockPolicy.Normal,
+                [new ApplicationRule(Guid.NewGuid(), ExecutablePath.Create(TestTarget.ExecutablePath), "Alvo de teste")]),
             duration,
             TimeProvider.System.GetUtcNow());
 
@@ -53,7 +58,7 @@ public sealed class BlockingEngineEndToEndTests : IDisposable
         Assert.True(launched.WaitForExit(TimeSpan.FromSeconds(6)), "Processo novo não foi encerrado.");
 
         Assert.True(ended.Wait(TimeSpan.FromSeconds(15)), "Sessão não expirou.");
-        Assert.Null(_engine.ActiveSession);
+        Assert.Empty(_engine.ActiveSessions);
 
         using var afterExpiry = TestTarget.Start();
         Assert.False(afterExpiry.WaitForExit(TimeSpan.FromSeconds(3)), "Processo foi encerrado após a expiração.");

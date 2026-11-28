@@ -20,6 +20,18 @@ public class WindowsProcessControllerTests
     }
 
     [Fact]
+    public void Lists_running_applications_with_paths()
+    {
+        using var target = TestTarget.Start();
+
+        var apps = _controller.GetRunningApplications();
+
+        var app = Assert.Single(apps, a => a.ProcessId == target.Id);
+        Assert.Equal(TestTarget.ExecutablePath, app.ExecutablePath, ignoreCase: true);
+        Assert.False(app.HasVisibleWindow); // iniciado com CreateNoWindow
+    }
+
+    [Fact]
     public void Refuses_to_terminate_when_identity_does_not_match()
     {
         using var target = TestTarget.Start();

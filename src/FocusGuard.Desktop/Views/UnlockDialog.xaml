@@ -1,0 +1,42 @@
+<Window x:Class="FocusGuard.Desktop.Views.UnlockDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Encerrar sessão antes do fim"
+        Width="620" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner" Background="{StaticResource WindowBackground}"
+        FontFamily="Segoe UI" FontSize="14" Foreground="{StaticResource TextPrimary}">
+  <StackPanel Margin="20">
+    <TextBlock x:Name="Heading" Style="{StaticResource SectionTitle}" TextWrapping="Wrap" />
+    <TextBlock x:Name="Instructions" TextWrapping="Wrap" Margin="0,0,0,12" />
+
+    <!-- Moderado -->
+    <TextBlock x:Name="WaitText" FontSize="40" FontWeight="Light" HorizontalAlignment="Center" Margin="0,4,0,8"
+               Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+
+    <!-- Difícil: texto exibido sem seleção para dificultar copiar; colar é bloqueado na caixa. -->
+    <StackPanel x:Name="HardPanel" Visibility="Collapsed">
+      <Border Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1"
+              CornerRadius="8" Padding="12" Margin="0,0,0,10">
+        <TextBlock x:Name="ChallengeText" FontFamily="Consolas" FontSize="15" TextWrapping="Wrap" LineHeight="22" />
+      </Border>
+      <Label Content="_Digite o texto acima exatamente (colar está desativado):" Target="{Binding ElementName=ResponseBox}" Padding="0" Margin="0,0,0,4" />
+      <TextBox x:Name="ResponseBox" FontFamily="Consolas" FontSize="15" Padding="6,5" TextWrapping="Wrap" AcceptsReturn="False"
+               MinHeight="90" MaxLength="400" AutomationProperties.Name="Texto digitado" TextChanged="OnResponseChanged" />
+      <TextBlock x:Name="ProgressText" Style="{StaticResource Caption}" Margin="0,4,0,0" />
+    </StackPanel>
+
+    <!-- Protegido -->
+    <StackPanel x:Name="PasswordPanel" Visibility="Collapsed">
+      <Label Content="_Senha do perfil:" Target="{Binding ElementName=PasswordInput}" Padding="0" Margin="0,0,0,4" />
+      <PasswordBox x:Name="PasswordInput" Padding="6,5" AutomationProperties.Name="Senha do perfil" />
+    </StackPanel>
+
+    <TextBlock x:Name="MessageText" TextWrapping="Wrap" Margin="0,10,0,0" Foreground="{StaticResource Danger}"
+               Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive" />
+
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+      <Button x:Name="ConfirmButton" Content="Encerrar sessão" IsDefault="True" Style="{StaticResource DangerButton}" Click="OnConfirm" />
+      <Button x:Name="CancelButton" Content="Continuar focado" IsCancel="True" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0" />
+    </StackPanel>
+  </StackPanel>
+</Window>

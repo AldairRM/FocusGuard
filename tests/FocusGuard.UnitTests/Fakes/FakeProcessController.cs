@@ -9,6 +9,8 @@ internal sealed class FakeProcessController : IProcessController
 
     public HashSet<int> AccessDenied { get; } = [];
 
+    public HashSet<int> WithVisibleWindow { get; } = [];
+
     public List<int> Terminated { get; } = [];
 
     public int TerminateAttempts { get; private set; }
@@ -24,6 +26,9 @@ internal sealed class FakeProcessController : IProcessController
 
     public IReadOnlyList<RunningProcess> GetRunningProcesses() =>
         [.. _processes.Select(p => new RunningProcess(p.Key, p.Value.Name))];
+
+    public IReadOnlyList<RunningApplication> GetRunningApplications() =>
+        [.. _processes.Where(p => p.Value.Path is not null).Select(p => new RunningApplication(p.Key, p.Value.Path!, WithVisibleWindow.Contains(p.Key)))];
 
     public string? TryGetExecutablePath(int processId) =>
         _processes.TryGetValue(processId, out var p) ? p.Path : null;

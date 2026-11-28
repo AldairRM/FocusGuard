@@ -35,6 +35,47 @@ internal static class NativeMethods
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "GetLongPathNameW")]
     private static extern uint GetLongPathName(string shortPath, [Out] char[] longPath, uint bufferLength);
 
+    private delegate bool EnumWindowsProc(IntPtr window, IntPtr parameter);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr parameter);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr window, uint command);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowTextLengthW")]
+    private static extern int GetWindowTextLength(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out int processId);
+
+    private const uint GwOwner = 4;
+
+    /// <summary>PIDs com janela de nível superior visível, com título e sem dono (janelas "de aplicativo").</summary>
+    public static HashSet<int> GetProcessIdsWithVisibleWindows()
+    {
+        var result = new HashSet<int>();
+        EnumWindowsProc callback = (window, parameter) =>
+        {
+            if (IsWindowVisible(window) && GetWindow(window, GwOwner) == IntPtr.Zero && GetWindowTextLength(window) > 0
+                && GetWindowThreadProcessId(window, out var processId) != 0)
+            {
+                result.Add(processId);
+            }
+
+            return true;
+        };
+
+        _ = EnumWindows(callback, IntPtr.Zero);
+        GC.KeepAlive(callback);
+        return result;
+    }
+
     public static string? QueryImagePath(SafeProcessHandle process)
     {
         for (var capacity = 1024; capacity <= 32768; capacity *= 4)

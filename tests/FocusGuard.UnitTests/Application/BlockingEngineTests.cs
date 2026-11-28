@@ -1,6 +1,7 @@
 using FocusGuard.Application.Blocking;
 using FocusGuard.Application.Processes;
 using FocusGuard.Domain.Applications;
+using FocusGuard.Domain.Profiles;
 using FocusGuard.Domain.Sessions;
 using FocusGuard.UnitTests.Fakes;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -38,10 +39,12 @@ public sealed class BlockingEngineTests : IDisposable
 
     public void Dispose() => _engine.Dispose();
 
-    private FocusSession StartSession(TimeSpan? duration = null)
+    private FocusSession StartSession(TimeSpan? duration = null, params string[] paths)
     {
-        var rule = new ApplicationRule(Guid.NewGuid(), ExecutablePath.Create(SteamPath), "Steam");
-        var session = FocusSession.StartTimer([rule], duration ?? TimeSpan.FromMinutes(5), _time.GetUtcNow());
+        var profile = paths.Length == 0
+            ? new Profile(Guid.NewGuid(), "Trabalho", UnlockPolicy.Normal, [new ApplicationRule(Guid.NewGuid(), ExecutablePath.Create(SteamPath), "Steam")])
+            : TestData.Profile("Perfil " + Guid.NewGuid().ToString("N")[..6], null, paths);
+        var session = FocusSession.StartTimer(profile, duration ?? TimeSpan.FromMinutes(5), _time.GetUtcNow());
         _engine.Start(session);
         return session;
     }
@@ -125,12 +128,12 @@ public sealed class BlockingEngineTests : IDisposable
         var session = StartSession(TimeSpan.FromMinutes(5));
 
         _time.Advance(TimeSpan.FromMinutes(5) - TimeSpan.FromSeconds(1));
-        Assert.NotNull(_engine.ActiveSession);
+        Assert.Single(_engine.ActiveSessions);
         Assert.Empty(_ended);
 
         _time.Advance(TimeSpan.FromSeconds(1));
 
-        Assert.Null(_engine.ActiveSession);
+        Assert.Empty(_engine.ActiveSessions);
         var ended = Assert.Single(_ended);
         Assert.Equal(SessionEndReason.Expired, ended.Reason);
         Assert.Equal(session.Id, ended.Session.Id);
@@ -144,36 +147,36 @@ public sealed class BlockingEngineTests : IDisposable
     }
 
     [Fact]
-    public void Stop_ends_session_by_user()
+    public void End_ends_session_by_user()
     {
-        StartSession();
+        var session = StartSession();
 
-        Assert.True(_engine.Stop());
+        Assert.True(_engine.End(session.Id));
 
-        Assert.Null(_engine.ActiveSession);
+        Assert.Empty(_engine.ActiveSessions);
         Assert.Equal(SessionEndReason.EndedByUser, Assert.Single(_ended).Reason);
-        Assert.False(_engine.Stop());
+        Assert.False(_engine.End(session.Id));
     }
 
     [Fact]
     public void Expiry_timer_from_old_session_does_not_end_a_new_session()
     {
-        StartSession(TimeSpan.FromMinutes(5));
-        _engine.Stop();
+        var first = StartSession(TimeSpan.FromMinutes(5));
+        _engine.End(first.Id);
         _time.Advance(TimeSpan.FromMinutes(1));
         var second = StartSession(TimeSpan.FromMinutes(10));
 
         _time.Advance(TimeSpan.FromMinutes(4)); // momento em que a 1ª sessão expiraria
 
-        Assert.Equal(second.Id, _engine.ActiveSession?.Id);
+        Assert.Equal(second.Id, Assert.Single(_engine.ActiveSessions).Id);
     }
 
     [Fact]
-    public void Starting_while_active_is_rejected()
+    public void Starting_the_same_session_twice_is_rejected()
     {
-        StartSession();
+        var session = StartSession();
 
-        Assert.Throws<InvalidOperationException>(() => StartSession());
+        Assert.Throws<InvalidOperationException>(() => _engine.Start(session));
     }
 
     [Fact]
@@ -211,7 +214,7 @@ public sealed class BlockingEngineTests : IDisposable
         _processes.Add(650, SteamPath);
         _time.Advance(TimeSpan.FromSeconds(3));
 
-        Assert.NotNull(_engine.ActiveSession);
+        Assert.Single(_engine.ActiveSessions);
         Assert.True(_engine.IsUsingFallbackPolling);
         Assert.Equal([650], _processes.Terminated);
     }
@@ -263,19 +266,94 @@ public sealed class BlockingEngineTests : IDisposable
     public void Monitor_only_runs_during_a_session()
     {
         Assert.False(_monitor.IsRunning);
-        StartSession();
+        var session = StartSession();
         Assert.True(_monitor.IsRunning);
-        _engine.Stop();
+        _engine.End(session.Id);
         Assert.False(_monitor.IsRunning);
     }
 
     [Fact]
     public void Starting_an_already_expired_session_is_rejected()
     {
-        var rule = new ApplicationRule(Guid.NewGuid(), ExecutablePath.Create(SteamPath), "Steam");
-        var session = FocusSession.StartTimer([rule], TimeSpan.FromMinutes(1), _time.GetUtcNow());
+        var session = FocusSession.StartTimer(TestData.Profile(paths: SteamPath), TimeSpan.FromMinutes(1), _time.GetUtcNow());
         _time.Advance(TimeSpan.FromMinutes(2));
 
         Assert.Throws<InvalidOperationException>(() => _engine.Start(session));
+    }
+
+    [Fact]
+    public void Overlapping_sessions_block_the_union_of_their_rules()
+    {
+        StartSession(TimeSpan.FromMinutes(5), SteamPath);
+        StartSession(TimeSpan.FromMinutes(10), TestData.DiscordPath);
+
+        _processes.Add(1000, SteamPath);
+        _processes.Add(1001, TestData.DiscordPath);
+        _monitor.RaiseStarted(1000, "steam.exe", SteamPath);
+        _monitor.RaiseStarted(1001, "discord.exe", TestData.DiscordPath);
+
+        Assert.Equal([1000, 1001], _processes.Terminated);
+        Assert.Equal(2, _engine.ActiveSessions.Count);
+    }
+
+    [Fact]
+    public void Ending_one_session_keeps_rules_still_required_by_another()
+    {
+        var work = StartSession(TimeSpan.FromMinutes(30), SteamPath, TestData.DiscordPath);
+        StartSession(TimeSpan.FromMinutes(30), SteamPath);
+
+        Assert.True(_engine.End(work.Id));
+
+        _processes.Add(1100, SteamPath);
+        _processes.Add(1101, TestData.DiscordPath);
+        _monitor.RaiseStarted(1100, "steam.exe", SteamPath);
+        _monitor.RaiseStarted(1101, "discord.exe", TestData.DiscordPath);
+
+        Assert.Equal([1100], _processes.Terminated);
+        Assert.True(_processes.IsRunning(1101));
+        Assert.True(_monitor.IsRunning);
+    }
+
+    [Fact]
+    public void Each_session_expires_independently()
+    {
+        var shortSession = StartSession(TimeSpan.FromMinutes(5), TestData.DiscordPath);
+        var longSession = StartSession(TimeSpan.FromMinutes(20), SteamPath);
+
+        _time.Advance(TimeSpan.FromMinutes(5));
+
+        Assert.Equal(shortSession.Id, Assert.Single(_ended).Session.Id);
+        Assert.Equal(longSession.Id, Assert.Single(_engine.ActiveSessions).Id);
+        Assert.True(_monitor.IsRunning);
+
+        _processes.Add(1200, TestData.DiscordPath);
+        _processes.Add(1201, SteamPath);
+        _time.Advance(TimeSpan.FromSeconds(30)); // reconciliação
+
+        Assert.Equal([1201], _processes.Terminated);
+
+        _time.Advance(TimeSpan.FromMinutes(15));
+        Assert.Empty(_engine.ActiveSessions);
+        Assert.False(_monitor.IsRunning);
+    }
+
+    [Fact]
+    public void Monitor_is_started_once_for_overlapping_sessions()
+    {
+        StartSession(TimeSpan.FromMinutes(5), SteamPath);
+        StartSession(TimeSpan.FromMinutes(5), TestData.DiscordPath);
+
+        Assert.Equal(1, _monitor.StartCount);
+    }
+
+    [Fact]
+    public void Dispose_does_not_report_sessions_as_ended()
+    {
+        StartSession();
+
+        _engine.Dispose();
+
+        Assert.Empty(_ended);
+        Assert.False(_monitor.IsRunning);
     }
 }

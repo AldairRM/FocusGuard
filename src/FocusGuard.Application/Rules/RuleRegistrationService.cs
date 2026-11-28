@@ -12,7 +12,7 @@ public enum RuleRegistrationError
     InvalidPath,
     ProtectedExecutable,
     AlreadyRegistered,
-    SessionActive,
+    ProfileNotFound,
 }
 
 public sealed record RuleRegistrationResult(RuleRegistrationError Error, ApplicationRule? Rule = null, string? Detail = null)
@@ -28,6 +28,10 @@ public sealed record RuleRegistrationResult(RuleRegistrationError Error, Applica
 public sealed class RuleRegistrationService(IExecutableResolver resolver, IEnumerable<string> protectedDirectories)
 {
     private readonly string[] _protectedDirectories = [.. protectedDirectories];
+
+    public bool IsProtected(ExecutablePath path) => ProtectedExecutables.IsProtected(path, _protectedDirectories);
+
+    public string? GetDisplayName(ExecutablePath path) => resolver.GetDisplayName(path.Value);
 
     public RuleRegistrationResult CreateRule(string filePath)
     {

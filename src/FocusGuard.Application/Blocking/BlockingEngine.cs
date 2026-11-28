@@ -16,8 +16,8 @@ public sealed class BlockingEngineOptions
 
 public enum SessionEndReason
 {
-    Expired,
-    EndedByUser,
+    Expired = 0,
+    EndedByUser = 1,
 }
 
 public sealed class SessionEndedEventArgs(FocusSession session, SessionEndReason reason) : EventArgs
@@ -41,10 +41,16 @@ public sealed class ProcessBlockedEventArgs(ApplicationRule rule, int processId,
 }
 
 /// <summary>
-/// Motor de bloqueio de programas, independente de UI. Durante uma sessão: encerra processos já
-/// abertos, reage a eventos de criação de processos, faz reconciliação periódica de baixa frequência
-/// e encerra a sessão ao expirar. Só encerra processos cujo caminho coincide com uma regra.
+/// Motor de bloqueio de programas, independente de UI. Mantém várias sessões simultâneas e bloqueia
+/// a união das suas regras: encerrar uma sessão não libera programas ainda exigidos por outra.
+/// Encerra processos já abertos, reage a eventos de criação de processos, faz reconciliação
+/// periódica de baixa frequência e encerra cada sessão ao expirar. Só encerra processos cujo
+/// caminho coincide com uma regra.
 /// </summary>
+/// <remarks>
+/// O encerramento antecipado é <c>internal</c>: só o <see cref="FocusService"/>, depois de validar o
+/// nível de desbloqueio, pode chamá-lo.
+/// </remarks>
 public sealed class BlockingEngine : IDisposable
 {
     private readonly IProcessMonitor _monitor;
@@ -53,14 +59,14 @@ public sealed class BlockingEngine : IDisposable
     private readonly ILogger<BlockingEngine> _logger;
     private readonly BlockingEngineOptions _options;
 
-    // _lifecycleGate serializa Start/Stop; _gate protege o estado e é o único lock usado pelos handlers.
-    // Parar o monitor acontece fora de _gate para não travar com um handler em andamento.
+    // _lifecycleGate serializa início/fim de sessões; _gate protege o estado e é o único lock usado
+    // pelos handlers. Parar o monitor acontece fora de _gate para não travar com um handler em andamento.
     private readonly Lock _lifecycleGate = new();
     private readonly Lock _gate = new();
+    private readonly Dictionary<Guid, ActiveSession> _sessions = [];
     private readonly HashSet<int> _unkillableProcessIds = [];
 
-    private FocusSession? _session;
-    private ITimer? _expiryTimer;
+    private ApplicationRuleSet _rules = ApplicationRuleSet.Empty;
     private ITimer? _reconciliationTimer;
     private bool _monitorHealthy;
     private bool _disposed;
@@ -83,14 +89,23 @@ public sealed class BlockingEngine : IDisposable
 
     public event EventHandler<SessionEndedEventArgs>? SessionEnded;
 
-    public FocusSession? ActiveSession
+    /// <summary>Sessões ativas, ordenadas pelo fim.</summary>
+    public IReadOnlyList<FocusSession> ActiveSessions
     {
         get
         {
             lock (_gate)
             {
-                return _session;
+                return [.. _sessions.Values.Select(s => s.Session).OrderBy(s => s.EndsAtUtc)];
             }
+        }
+    }
+
+    public FocusSession? FindSession(Guid sessionId)
+    {
+        lock (_gate)
+        {
+            return _sessions.GetValueOrDefault(sessionId)?.Session;
         }
     }
 
@@ -101,7 +116,7 @@ public sealed class BlockingEngine : IDisposable
         {
             lock (_gate)
             {
-                return _session is not null && !_monitorHealthy;
+                return _sessions.Count > 0 && !_monitorHealthy;
             }
         }
     }
@@ -120,84 +135,117 @@ public sealed class BlockingEngine : IDisposable
                 throw new InvalidOperationException("A sessão já expirou.");
             }
 
+            bool first;
+            var entry = new ActiveSession(session);
             lock (_gate)
             {
-                if (_session is not null)
+                if (_sessions.ContainsKey(session.Id))
                 {
-                    throw new InvalidOperationException("Já existe uma sessão ativa.");
+                    throw new InvalidOperationException("Essa sessão já está ativa.");
                 }
 
-                _session = session;
-                _unkillableProcessIds.Clear();
+                first = _sessions.Count == 0;
+                if (first)
+                {
+                    _unkillableProcessIds.Clear();
+                }
+
+                _sessions.Add(session.Id, entry);
+                RebuildRules();
             }
 
-            _monitor.ProcessStarted += OnProcessStarted;
-            _monitor.Faulted += OnMonitorFaulted;
-
-            bool healthy;
-            try
+            if (first)
             {
-                _monitor.Start();
-                healthy = true;
-            }
-#pragma warning disable CA1031 // Qualquer falha do monitor degrada para varredura: o bloqueio nunca deixa de iniciar.
-            catch (Exception ex)
-#pragma warning restore CA1031
-            {
-                healthy = false;
-                _logger.LogWarning(ex, "Monitor de processos indisponível; usando varredura a cada {Interval}.", _options.FallbackPollingInterval);
+                StartMonitoring();
             }
 
             lock (_gate)
             {
-                _monitorHealthy = healthy;
-                var interval = healthy ? _options.ReconciliationInterval : _options.FallbackPollingInterval;
-                _reconciliationTimer = _time.CreateTimer(_ => Reconcile(session.Id), null, interval, interval);
-                _expiryTimer = _time.CreateTimer(_ => OnExpiryTimer(session.Id), null, session.RemainingAt(now), Timeout.InfiniteTimeSpan);
+                entry.ExpiryTimer = _time.CreateTimer(_ => OnExpiryTimer(session.Id), null, session.RemainingAt(now), Timeout.InfiniteTimeSpan);
             }
 
             _logger.LogInformation(
-                "Sessão {SessionId} iniciada: {RuleCount} programa(s), termina em {EndsAtUtc:O}.",
-                session.Id, session.Rules.Rules.Count, session.EndsAtUtc);
+                "Sessão {SessionId} ({Profile}) iniciada: {RuleCount} programa(s), nível {Level}, termina em {EndsAtUtc:O}.",
+                session.Id, session.ProfileName, session.Rules.Rules.Count, session.UnlockPolicy.Level, session.EndsAtUtc);
         }
 
         // Processos que já estavam abertos ao iniciar a sessão.
-        Reconcile(session.Id);
+        Reconcile();
     }
 
-    /// <summary>Encerra a sessão ativa a pedido do usuário. Retorna falso se não havia sessão.</summary>
-    public bool Stop() => EndSession(expectedSessionId: null, SessionEndReason.EndedByUser);
+    // Chamado sob _lifecycleGate, fora de _gate.
+    private void StartMonitoring()
+    {
+        _monitor.ProcessStarted += OnProcessStarted;
+        _monitor.Faulted += OnMonitorFaulted;
 
-    private bool EndSession(Guid? expectedSessionId, SessionEndReason reason)
+        bool healthy;
+        try
+        {
+            _monitor.Start();
+            healthy = true;
+        }
+#pragma warning disable CA1031 // Qualquer falha do monitor degrada para varredura: o bloqueio nunca deixa de iniciar.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            healthy = false;
+            _logger.LogWarning(ex, "Monitor de processos indisponível; usando varredura a cada {Interval}.", _options.FallbackPollingInterval);
+        }
+
+        lock (_gate)
+        {
+            _monitorHealthy = healthy;
+            var interval = healthy ? _options.ReconciliationInterval : _options.FallbackPollingInterval;
+            _reconciliationTimer = _time.CreateTimer(_ => Reconcile(), null, interval, interval);
+        }
+    }
+
+    /// <summary>
+    /// Encerra uma sessão a pedido do usuário. Não valida o nível de desbloqueio: use
+    /// <see cref="FocusService.TryEndSession"/>. Retorna falso se a sessão não estava ativa.
+    /// </summary>
+    internal bool End(Guid sessionId) => EndSession(sessionId, SessionEndReason.EndedByUser);
+
+    private bool EndSession(Guid sessionId, SessionEndReason reason)
     {
         FocusSession ended;
         lock (_lifecycleGate)
         {
             ITimer? expiryTimer;
-            ITimer? reconciliationTimer;
+            ITimer? reconciliationTimer = null;
+            bool last;
             lock (_gate)
             {
-                if (_session is null || (expectedSessionId is not null && _session.Id != expectedSessionId))
+                if (!_sessions.Remove(sessionId, out var entry))
                 {
                     return false;
                 }
 
-                ended = _session;
-                _session = null;
-                _unkillableProcessIds.Clear();
-                expiryTimer = _expiryTimer;
-                reconciliationTimer = _reconciliationTimer;
-                _expiryTimer = null;
-                _reconciliationTimer = null;
+                ended = entry.Session;
+                expiryTimer = entry.ExpiryTimer;
+                entry.ExpiryTimer = null;
+                RebuildRules();
+
+                last = _sessions.Count == 0;
+                if (last)
+                {
+                    reconciliationTimer = _reconciliationTimer;
+                    _reconciliationTimer = null;
+                    _unkillableProcessIds.Clear();
+                }
             }
 
             expiryTimer?.Dispose();
-            reconciliationTimer?.Dispose();
-            _monitor.ProcessStarted -= OnProcessStarted;
-            _monitor.Faulted -= OnMonitorFaulted;
-            _monitor.Stop();
+            if (last)
+            {
+                reconciliationTimer?.Dispose();
+                _monitor.ProcessStarted -= OnProcessStarted;
+                _monitor.Faulted -= OnMonitorFaulted;
+                _monitor.Stop();
+            }
 
-            _logger.LogInformation("Sessão {SessionId} encerrada ({Reason}).", ended.Id, reason);
+            _logger.LogInformation("Sessão {SessionId} ({Profile}) encerrada ({Reason}).", ended.Id, ended.ProfileName, reason);
         }
 
         SessionEnded?.Invoke(this, new SessionEndedEventArgs(ended, reason));
@@ -206,19 +254,18 @@ public sealed class BlockingEngine : IDisposable
 
     private void OnExpiryTimer(Guid sessionId)
     {
-        TimeSpan remaining;
         lock (_gate)
         {
-            if (_session is null || _session.Id != sessionId)
+            if (!_sessions.TryGetValue(sessionId, out var entry))
             {
                 return;
             }
 
-            remaining = _session.RemainingAt(_time.GetUtcNow());
+            var remaining = entry.Session.RemainingAt(_time.GetUtcNow());
             if (remaining > TimeSpan.Zero)
             {
                 // O relógio de parede andou para trás em relação ao timer monotônico: reagenda.
-                _expiryTimer?.Change(remaining, Timeout.InfiniteTimeSpan);
+                entry.ExpiryTimer?.Change(remaining, Timeout.InfiniteTimeSpan);
                 return;
             }
         }
@@ -230,7 +277,7 @@ public sealed class BlockingEngine : IDisposable
     {
         lock (_gate)
         {
-            if (_session is null || !_monitorHealthy)
+            if (_sessions.Count == 0 || !_monitorHealthy)
             {
                 return;
             }
@@ -245,57 +292,38 @@ public sealed class BlockingEngine : IDisposable
     private void OnProcessStarted(object? sender, ProcessStartedEventArgs e)
     {
         List<ProcessBlockedEventArgs> blocked = [];
-        ITimer? expiryToFire = null;
+        List<ITimer> expiredTimers = [];
 
         lock (_gate)
         {
-            var session = _session;
-            if (session is null)
-            {
-                return;
-            }
-
             // Um PID novo invalida o histórico de falhas de um processo antigo com o mesmo PID.
             _unkillableProcessIds.Remove(e.ProcessId);
 
-            if (session.IsExpiredAt(_time.GetUtcNow()))
-            {
-                expiryToFire = _expiryTimer;
-            }
-            else
+            var rules = GetLiveRules(expiredTimers);
+            if (!rules.IsEmpty)
             {
                 var hasName = !string.IsNullOrWhiteSpace(e.ProcessName);
-                if (!hasName || session.Rules.IsCandidateName(e.ProcessName))
+                if (!hasName || rules.IsCandidateName(e.ProcessName))
                 {
                     var path = e.ExecutablePath ?? _controller.TryGetExecutablePath(e.ProcessId);
-                    TryBlock(session, e.ProcessId, path, blocked);
+                    TryBlock(rules, e.ProcessId, path, blocked);
                 }
             }
         }
 
-        FireNow(expiryToFire);
+        FireNow(expiredTimers);
         Raise(blocked);
     }
 
-    private void Reconcile(Guid sessionId)
+    private void Reconcile()
     {
         List<ProcessBlockedEventArgs> blocked = [];
-        ITimer? expiryToFire = null;
+        List<ITimer> expiredTimers = [];
 
         lock (_gate)
         {
-            var session = _session;
-            if (session is null || session.Id != sessionId)
-            {
-                return;
-            }
-
-            if (session.IsExpiredAt(_time.GetUtcNow()))
-            {
-                // Relógio de parede adiantado em relação ao timer monotônico.
-                expiryToFire = _expiryTimer;
-            }
-            else
+            var rules = GetLiveRules(expiredTimers);
+            if (!rules.IsEmpty)
             {
                 IReadOnlyList<RunningProcess> processes;
                 try
@@ -305,43 +333,79 @@ public sealed class BlockingEngine : IDisposable
                 catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
                 {
                     _logger.LogWarning(ex, "Falha ao listar processos na reconciliação.");
-                    return;
+                    processes = [];
                 }
 
                 foreach (var process in processes)
                 {
-                    if (_unkillableProcessIds.Contains(process.ProcessId) || !session.Rules.IsCandidateName(process.ProcessName))
+                    if (_unkillableProcessIds.Contains(process.ProcessId) || !rules.IsCandidateName(process.ProcessName))
                     {
                         continue;
                     }
 
-                    TryBlock(session, process.ProcessId, _controller.TryGetExecutablePath(process.ProcessId), blocked);
+                    TryBlock(rules, process.ProcessId, _controller.TryGetExecutablePath(process.ProcessId), blocked);
                 }
             }
         }
 
-        FireNow(expiryToFire);
+        FireNow(expiredTimers);
         Raise(blocked);
     }
 
     /// <summary>
-    /// Antecipa o timer de expiração em vez de encerrar a sessão dentro do handler: o encerramento
-    /// para o monitor, e fazer isso a partir de um callback do próprio monitor poderia travar.
+    /// Regras das sessões ainda vigentes. Sessões já expiradas pelo relógio de parede (relógio
+    /// adiantado, retorno de suspensão) não contam, e seus timers são coletados para disparo imediato.
+    /// Chamado sob _gate.
     /// </summary>
-    private static void FireNow(ITimer? expiryTimer)
+    private ApplicationRuleSet GetLiveRules(List<ITimer> expiredTimers)
     {
-        try
+        var now = _time.GetUtcNow();
+        List<ActiveSession>? live = null;
+        foreach (var entry in _sessions.Values)
         {
-            expiryTimer?.Change(TimeSpan.Zero, Timeout.InfiniteTimeSpan);
+            if (entry.Session.IsExpiredAt(now))
+            {
+                live ??= [.. _sessions.Values];
+                live.Remove(entry);
+                if (entry.ExpiryTimer is not null)
+                {
+                    expiredTimers.Add(entry.ExpiryTimer);
+                }
+            }
         }
-        catch (ObjectDisposedException)
+
+        return live is null
+            ? _rules
+            : new ApplicationRuleSet(live.SelectMany(s => s.Session.Rules.Rules));
+    }
+
+    // Chamado sob _gate.
+    private void RebuildRules() =>
+        _rules = _sessions.Count == 0
+            ? ApplicationRuleSet.Empty
+            : new ApplicationRuleSet(_sessions.Values.OrderBy(s => s.Session.StartedAtUtc).SelectMany(s => s.Session.Rules.Rules));
+
+    /// <summary>
+    /// Antecipa timers de expiração em vez de encerrar sessões dentro do handler: o encerramento
+    /// pode parar o monitor, e fazer isso a partir de um callback do próprio monitor poderia travar.
+    /// </summary>
+    private static void FireNow(List<ITimer> expiryTimers)
+    {
+        foreach (var timer in expiryTimers)
         {
-            // A sessão já foi encerrada por outro caminho.
+            try
+            {
+                timer.Change(TimeSpan.Zero, Timeout.InfiniteTimeSpan);
+            }
+            catch (ObjectDisposedException)
+            {
+                // A sessão já foi encerrada por outro caminho.
+            }
         }
     }
 
     // Chamado sob _gate.
-    private void TryBlock(FocusSession session, int processId, string? executablePath, List<ProcessBlockedEventArgs> blocked)
+    private void TryBlock(ApplicationRuleSet rules, int processId, string? executablePath, List<ProcessBlockedEventArgs> blocked)
     {
         if (executablePath is null)
         {
@@ -350,7 +414,7 @@ public sealed class BlockingEngine : IDisposable
             return;
         }
 
-        var rule = session.Rules.Match(executablePath);
+        var rule = rules.Match(executablePath);
         if (rule is null || _unkillableProcessIds.Contains(processId))
         {
             return;
@@ -388,6 +452,10 @@ public sealed class BlockingEngine : IDisposable
         }
     }
 
+    /// <summary>
+    /// Libera recursos sem notificar fim de sessão: no encerramento do aplicativo as sessões
+    /// continuam persistidas e são restauradas na próxima execução.
+    /// </summary>
     public void Dispose()
     {
         lock (_lifecycleGate)
@@ -400,8 +468,17 @@ public sealed class BlockingEngine : IDisposable
             _disposed = true;
         }
 
-        // Encerramento do aplicativo: libera recursos sem notificar como fim de sessão pelo usuário.
         SessionEnded = null;
-        EndSession(expectedSessionId: null, SessionEndReason.EndedByUser);
+        foreach (var session in ActiveSessions)
+        {
+            EndSession(session.Id, SessionEndReason.EndedByUser);
+        }
+    }
+
+    private sealed class ActiveSession(FocusSession session)
+    {
+        public FocusSession Session { get; } = session;
+
+        public ITimer? ExpiryTimer { get; set; }
     }
 }

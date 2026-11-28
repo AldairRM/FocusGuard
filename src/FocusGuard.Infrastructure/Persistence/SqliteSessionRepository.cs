@@ -1,0 +1,130 @@
+using FocusGuard.Application.Blocking;
+using FocusGuard.Application.Persistence;
+using FocusGuard.Domain.Applications;
+using FocusGuard.Domain.Sessions;
+using Microsoft.Extensions.Logging;
+using static FocusGuard.Infrastructure.Persistence.SqliteMapping;
+
+namespace FocusGuard.Infrastructure.Persistence;
+
+public sealed class SqliteSessionRepository(SqliteDatabase database, ILogger<SqliteSessionRepository> logger) : ISessionRepository
+{
+    public void Add(FocusSession session) => SqliteDatabase.Run(() =>
+    {
+        using var connection = database.Open();
+        using var transaction = connection.BeginTransaction();
+
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO focus_sessions (id, profile_id, profile_name, kind, started_at_utc, ends_at_utc, unlock_level, password_hash)
+                VALUES ($id, (SELECT id FROM profiles WHERE id = $profileId), $profileName, 0, $start, $end, $level, $hash);
+                """;
+            command.Parameters.AddValue("$id", ToDb(session.Id));
+            command.Parameters.AddValue("$profileId", ToDb(session.ProfileId));
+            command.Parameters.AddValue("$profileName", session.ProfileName);
+            command.Parameters.AddValue("$start", ToDb(session.StartedAtUtc));
+            command.Parameters.AddValue("$end", ToDb(session.EndsAtUtc));
+            command.Parameters.AddValue("$level", (int)session.UnlockPolicy.Level);
+            command.Parameters.AddValue("$hash", session.UnlockPolicy.Password?.Encoded);
+            command.ExecuteNonQuery();
+        }
+
+        foreach (var rule in session.Rules.Rules)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO session_application_rules (session_id, rule_id, executable_path, display_name, source_shortcut_path)
+                VALUES ($sessionId, $ruleId, $path, $name, $shortcut);
+                """;
+            command.Parameters.AddValue("$sessionId", ToDb(session.Id));
+            command.Parameters.AddValue("$ruleId", ToDb(rule.Id));
+            command.Parameters.AddValue("$path", rule.ExecutablePath.Value);
+            command.Parameters.AddValue("$name", rule.DisplayName);
+            command.Parameters.AddValue("$shortcut", rule.SourceShortcutPath);
+            command.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
+        return 0;
+    });
+
+    public IReadOnlyList<FocusSession> GetUnfinished() => SqliteDatabase.Run<IReadOnlyList<FocusSession>>(() =>
+    {
+        using var connection = database.Open();
+
+        var rulesBySession = new Dictionary<Guid, List<ApplicationRule>>();
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                SELECT r.rule_id, r.session_id, r.executable_path, r.display_name, r.source_shortcut_path
+                FROM session_application_rules r
+                JOIN focus_sessions s ON s.id = r.session_id
+                WHERE s.ended_at_utc IS NULL;
+                """;
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                var rule = ReadRule(reader, idOrdinal: 0, pathOrdinal: 2, nameOrdinal: 3, shortcutOrdinal: 4);
+                if (rule is null)
+                {
+                    continue;
+                }
+
+                var sessionId = ReadGuid(reader, 1);
+                if (!rulesBySession.TryGetValue(sessionId, out var list))
+                {
+                    rulesBySession[sessionId] = list = [];
+                }
+
+                list.Add(rule);
+            }
+        }
+
+        var sessions = new List<FocusSession>();
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                SELECT id, profile_id, profile_name, started_at_utc, ends_at_utc, unlock_level, password_hash
+                FROM focus_sessions
+                WHERE ended_at_utc IS NULL
+                ORDER BY started_at_utc;
+                """;
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                var id = ReadGuid(reader, 0);
+                try
+                {
+                    sessions.Add(FocusSession.Restore(
+                        id,
+                        reader.IsDBNull(1) ? Guid.Empty : ReadGuid(reader, 1),
+                        reader.GetString(2),
+                        ReadTime(reader, 3),
+                        ReadTime(reader, 4),
+                        rulesBySession.GetValueOrDefault(id) ?? [],
+                        ReadPolicy(reader.GetInt64(5), ReadNullableString(reader, 6))));
+                }
+                catch (ArgumentException ex)
+                {
+                    logger.LogWarning(ex, "Sessão {SessionId} persistida com dados inválidos foi ignorada.", id);
+                }
+            }
+        }
+
+        return sessions;
+    });
+
+    public void MarkEnded(Guid sessionId, SessionEndReason reason, DateTimeOffset endedAtUtc) => SqliteDatabase.Run(() =>
+    {
+        using var connection = database.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE focus_sessions SET ended_at_utc = $endedAt, end_reason = $reason WHERE id = $id AND ended_at_utc IS NULL;";
+        command.Parameters.AddValue("$id", ToDb(sessionId));
+        command.Parameters.AddValue("$endedAt", ToDb(endedAtUtc));
+        command.Parameters.AddValue("$reason", (int)reason);
+        return command.ExecuteNonQuery();
+    });
+}

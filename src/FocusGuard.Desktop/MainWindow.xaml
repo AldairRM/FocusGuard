@@ -4,11 +4,12 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:vm="clr-namespace:FocusGuard.Desktop.ViewModels"
+        xmlns:conv="clr-namespace:FocusGuard.Desktop.Converters"
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
         Title="FocusGuard"
         Icon="Assets/focusguard.ico"
-        Width="960" Height="640" MinWidth="760" MinHeight="520"
+        Width="1200" Height="740" MinWidth="1020" MinHeight="600"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource WindowBackground}"
         FontFamily="Segoe UI" FontSize="14"
@@ -18,6 +19,16 @@
 
   <Window.Resources>
     <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+    <conv:InverseBooleanToVisibilityConverter x:Key="InverseBoolToVisibility" />
+
+    <!-- Oculta quando o valor é nulo. -->
+    <Style x:Key="HiddenWhenNull" TargetType="FrameworkElement">
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="{x:Null}">
+          <Setter Property="Visibility" Value="Collapsed" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
   </Window.Resources>
 
   <Grid Margin="24">
@@ -35,7 +46,7 @@
           <Style TargetType="Border">
             <Setter Property="Background" Value="{StaticResource NeutralSoft}" />
             <Style.Triggers>
-              <DataTrigger Binding="{Binding IsSessionActive}" Value="True">
+              <DataTrigger Binding="{Binding HasActiveSessions}" Value="True">
                 <Setter Property="Background" Value="{StaticResource DangerSoft}" />
               </DataTrigger>
             </Style.Triggers>
@@ -47,7 +58,7 @@
               <Style TargetType="Ellipse">
                 <Setter Property="Fill" Value="#6B7280" />
                 <Style.Triggers>
-                  <DataTrigger Binding="{Binding IsSessionActive}" Value="True">
+                  <DataTrigger Binding="{Binding HasActiveSessions}" Value="True">
                     <Setter Property="Fill" Value="{StaticResource Danger}" />
                   </DataTrigger>
                 </Style.Triggers>
@@ -70,49 +81,123 @@
     <Border Grid.Row="1" Background="{StaticResource WarningSoft}" BorderBrush="{StaticResource WarningBorder}"
             BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,0,0,16">
       <TextBlock TextWrapping="Wrap" Foreground="{StaticResource WarningText}" FontSize="13">
-        <Run FontWeight="SemiBold" Text="Protótipo (Etapa 1):" />
-        <Run Text="fechar esta janela apenas a oculta na bandeja e o bloqueio continua. Sair do FocusGuard pelo menu da bandeja encerra a proteção." />
+        <Run FontWeight="SemiBold" Text="Protótipo (Etapa 2):" />
+        <Run Text="perfis e sessões ficam salvos neste computador e a sessão é retomada ao reabrir o FocusGuard, sem reiniciar a contagem. Fechar a janela apenas a oculta na bandeja. Enquanto o FocusGuard estiver fechado, não há bloqueio." />
       </TextBlock>
     </Border>
 
     <Grid Grid.Row="2">
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="3*" />
+        <ColumnDefinition Width="230" />
         <ColumnDefinition Width="16" />
-        <ColumnDefinition Width="2*" MinWidth="300" />
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="16" />
+        <ColumnDefinition Width="340" />
       </Grid.ColumnDefinitions>
 
-      <!-- Programas -->
-      <Border Grid.Column="0" Style="{StaticResource Card}">
+      <!-- Perfis -->
+      <Border Grid.Column="0" Style="{StaticResource Card}" Padding="16">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Text="Perfis" Style="{StaticResource SectionTitle}" />
+          <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <Button Content="+ Novo perfil" Style="{StaticResource PrimaryButton}" Command="{Binding NewProfileCommand}" />
+            <UniformGrid Columns="2" Margin="0,8,0,0">
+              <Button Content="Renomear" Style="{StaticResource SecondaryButton}" Padding="8,6" Margin="0,0,4,0"
+                      Command="{Binding RenameProfileCommand}" />
+              <Button Content="Excluir" Style="{StaticResource SecondaryButton}" Padding="8,6" Margin="4,0,0,0"
+                      Command="{Binding DeleteProfileCommand}" />
+            </UniformGrid>
+          </StackPanel>
+          <ListBox ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile}" BorderThickness="0" Background="Transparent"
+                   HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                   AutomationProperties.Name="Perfis">
+            <ListBox.ItemContainerStyle>
+              <Style TargetType="ListBoxItem">
+                <Setter Property="Padding" Value="10,8" />
+                <Setter Property="Margin" Value="0,0,0,4" />
+                <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}" />
+              </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate>
+              <DataTemplate DataType="{x:Type vm:ProfileItem}">
+                <DockPanel>
+                  <Ellipse DockPanel.Dock="Right" Width="10" Height="10" Fill="{StaticResource Danger}" VerticalAlignment="Center"
+                           ToolTip="Sessão ativa" Visibility="{Binding HasActiveSession, Converter={StaticResource BoolToVisibility}}" />
+                  <StackPanel>
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Summary}" Style="{StaticResource Caption}" />
+                  </StackPanel>
+                </DockPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
+      </Border>
+
+      <!-- Perfil selecionado -->
+      <Border Grid.Column="2" Style="{StaticResource Card}">
         <DockPanel>
           <DockPanel DockPanel.Dock="Top">
-            <Button DockPanel.Dock="Right" Content="+ Adicionar programa…" Style="{StaticResource PrimaryButton}"
-                    Command="{Binding AddProgramsCommand}" VerticalAlignment="Top"
-                    ToolTip="Selecionar arquivos .exe ou atalhos .lnk" />
-            <TextBlock Text="Programas bloqueados" Style="{StaticResource SectionTitle}" />
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+              <Button Content="+ Arquivo…" Style="{StaticResource PrimaryButton}" Command="{Binding AddProgramsCommand}"
+                      ToolTip="Selecionar arquivos .exe ou atalhos .lnk" />
+              <Button Content="+ Em execução…" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0"
+                      Command="{Binding AddRunningProgramsCommand}" ToolTip="Escolher entre os programas abertos agora" />
+            </StackPanel>
+            <TextBlock Text="{Binding SelectedProfileName}" Style="{StaticResource SectionTitle}" TextTrimming="CharacterEllipsis" />
           </DockPanel>
 
-          <TextBlock DockPanel.Dock="Top" Style="{StaticResource Caption}" Margin="0,0,0,12"
-                     Text="Arraste atalhos (.lnk) ou executáveis (.exe) para esta janela, ou use o botão acima." />
-
-          <Border DockPanel.Dock="Bottom" Background="{StaticResource WindowBackground}" CornerRadius="6" Padding="10,8" Margin="0,12,0,0">
-            <TextBlock Style="{StaticResource Caption}"
-                       Text="Durante a sessão, programas da lista são encerrados à força logo após abrirem. Trabalho não salvo neles pode ser perdido." />
+          <!-- Nível de desbloqueio -->
+          <Border DockPanel.Dock="Top" Background="{StaticResource WindowBackground}" CornerRadius="6" Padding="12,10" Margin="0,0,0,12">
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Content="Alterar nível…" Style="{StaticResource SecondaryButton}" Padding="12,6"
+                      VerticalAlignment="Center" Margin="12,0,0,0" Command="{Binding ChangeUnlockLevelCommand}" />
+              <StackPanel>
+                <TextBlock>
+                  <Run Text="Nível de desbloqueio:" />
+                  <Run Text="{Binding SelectedLevelName, Mode=OneWay}" FontWeight="SemiBold" />
+                </TextBlock>
+                <TextBlock Text="{Binding SelectedLevelDescription}" Style="{StaticResource Caption}" />
+              </StackPanel>
+            </DockPanel>
           </Border>
 
-          <TextBlock DockPanel.Dock="Bottom" Text="{Binding FeedbackMessage}" TextWrapping="Wrap" Margin="0,12,0,0"
-                     Foreground="{StaticResource TextSecondary}" AutomationProperties.LiveSetting="Polite">
-            <TextBlock.Style>
-              <Style TargetType="TextBlock">
-                <Style.Triggers>
-                  <DataTrigger Binding="{Binding FeedbackMessage}" Value="{x:Null}">
-                    <Setter Property="Visibility" Value="Collapsed" />
-                  </DataTrigger>
-                </Style.Triggers>
-              </Style>
-            </TextBlock.Style>
-          </TextBlock>
+          <Border DockPanel.Dock="Top" Background="{StaticResource DangerSoft}" CornerRadius="6" Padding="12,8" Margin="0,0,0,12"
+                  Tag="{Binding SelectedProfileNote}" Style="{StaticResource HiddenWhenNull}">
+            <TextBlock Text="{Binding SelectedProfileNote}" TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource Danger}"
+                       AutomationProperties.LiveSetting="Polite" />
+          </Border>
 
+          <TextBlock DockPanel.Dock="Top" Style="{StaticResource Caption}" Margin="0,0,0,10"
+                     Text="Arraste atalhos (.lnk) ou executáveis (.exe) para esta janela, ou use os botões acima." />
+
+          <!-- Iniciar sessão -->
+          <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,1,0,0" Padding="0,14,0,0" Margin="0,12,0,0">
+            <StackPanel>
+              <TextBlock Text="{Binding FeedbackMessage}" TextWrapping="Wrap" Margin="0,0,0,12" Foreground="{StaticResource TextSecondary}"
+                         Tag="{Binding FeedbackMessage}" Style="{StaticResource HiddenWhenNull}" AutomationProperties.LiveSetting="Polite" />
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="{Binding StartSessionLabel}" Style="{StaticResource PrimaryButton}"
+                        Command="{Binding StartSessionCommand}" Padding="16,10" VerticalAlignment="Bottom" />
+                <StackPanel>
+                  <Label Content="_Duração (minutos)" Target="{Binding ElementName=DurationBox}" Padding="0" Margin="0,0,0,4" />
+                  <StackPanel Orientation="Horizontal">
+                    <TextBox x:Name="DurationBox" Width="70" Padding="6,5" Margin="0,0,10,0" VerticalContentAlignment="Center"
+                             Text="{Binding DurationMinutes, UpdateSourceTrigger=PropertyChanged}"
+                             AutomationProperties.Name="Duração em minutos" />
+                    <Button Content="1" Style="{StaticResource ChipButton}" Command="{Binding SetDurationCommand}" CommandParameter="1" ToolTip="1 minuto (teste rápido)" AutomationProperties.Name="1 minuto" />
+                    <Button Content="5" Style="{StaticResource ChipButton}" Command="{Binding SetDurationCommand}" CommandParameter="5" AutomationProperties.Name="5 minutos" />
+                    <Button Content="25" Style="{StaticResource ChipButton}" Command="{Binding SetDurationCommand}" CommandParameter="25" AutomationProperties.Name="25 minutos" />
+                    <Button Content="60" Style="{StaticResource ChipButton}" Command="{Binding SetDurationCommand}" CommandParameter="60" AutomationProperties.Name="60 minutos" />
+                  </StackPanel>
+                </StackPanel>
+              </DockPanel>
+              <TextBlock Style="{StaticResource Caption}" Margin="0,12,0,0"
+                         Text="Durante a sessão, programas do perfil são encerrados à força logo após abrirem. Trabalho não salvo neles pode ser perdido." />
+            </StackPanel>
+          </Border>
+
+          <!-- Programas -->
           <Grid>
             <Border BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="8" Padding="16">
               <Border.Style>
@@ -126,7 +211,7 @@
               </Border.Style>
               <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"
                          Style="{StaticResource Caption}" FontSize="14"
-                         Text="Nenhum programa na lista.&#x0a;Dica: para testar, use o executável descartável FocusGuard.TestTarget.exe." />
+                         Text="Nenhum programa neste perfil.&#x0a;Dica: para testar, use o executável descartável FocusGuard.TestTarget.exe." />
             </Border>
 
             <ListBox ItemsSource="{Binding Rules}" BorderThickness="0" Background="Transparent"
@@ -164,55 +249,50 @@
         </DockPanel>
       </Border>
 
-      <!-- Sessão -->
-      <Border Grid.Column="2" Style="{StaticResource Card}">
+      <!-- Sessões ativas -->
+      <Border Grid.Column="4" Style="{StaticResource Card}">
         <DockPanel>
-          <TextBlock DockPanel.Dock="Top" Text="Sessão de foco" Style="{StaticResource SectionTitle}" />
+          <TextBlock DockPanel.Dock="Top" Text="Sessões ativas" Style="{StaticResource SectionTitle}" />
 
-          <StackPanel DockPanel.Dock="Top">
-            <TextBlock Text="{Binding RemainingText}" FontSize="52" FontWeight="Light" HorizontalAlignment="Center"
-                       AutomationProperties.Name="Tempo restante" AutomationProperties.HelpText="{Binding RemainingText}">
-              <TextBlock.Style>
-                <Style TargetType="TextBlock">
-                  <Setter Property="Foreground" Value="{StaticResource TextSecondary}" />
-                  <Style.Triggers>
-                    <DataTrigger Binding="{Binding IsSessionActive}" Value="True">
-                      <Setter Property="Foreground" Value="{StaticResource Danger}" />
-                    </DataTrigger>
-                  </Style.Triggers>
-                </Style>
-              </TextBlock.Style>
-            </TextBlock>
-            <TextBlock Text="{Binding SessionEndsAtText}" Style="{StaticResource Caption}" HorizontalAlignment="Center" Margin="0,0,0,16" />
+          <TextBlock DockPanel.Dock="Top" Style="{StaticResource Caption}" FontSize="14" Margin="0,0,0,8"
+                     Text="Nenhuma sessão ativa. Escolha um perfil e inicie uma sessão."
+                     Visibility="{Binding HasActiveSessions, Converter={StaticResource InverseBoolToVisibility}}" />
 
-            <!-- Configuração (somente sem sessão ativa) -->
-            <StackPanel IsEnabled="{Binding CanEditRules}">
-              <Label Content="_Duração (minutos)" Target="{Binding ElementName=DurationBox}" Padding="0" Margin="0,0,0,4" />
-              <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
-                <TextBox x:Name="DurationBox" Width="70" Padding="6,5" Margin="0,0,10,0" VerticalContentAlignment="Center"
-                         Text="{Binding DurationMinutes, UpdateSourceTrigger=PropertyChanged}"
-                         AutomationProperties.Name="Duração em minutos" />
-                <Button Content="1" Style="{StaticResource ChipButton}" Command="{Binding SetDurationCommand}" CommandParameter="1" ToolTip="1 minuto (teste rápido)" AutomationProperties.Name="1 minuto" />
-                <Button Content="5" Style="{StaticResource ChipButton}" Command="{Binding SetDurationCommand}" CommandParameter="5" AutomationProperties.Name="5 minutos" />
-                <Button Content="25" Style="{StaticResource ChipButton}" Command="{Binding SetDurationCommand}" CommandParameter="25" AutomationProperties.Name="25 minutos" />
-                <Button Content="60" Style="{StaticResource ChipButton}" Command="{Binding SetDurationCommand}" CommandParameter="60" AutomationProperties.Name="60 minutos" />
-              </StackPanel>
-            </StackPanel>
+          <ScrollViewer DockPanel.Dock="Top" MaxHeight="300" VerticalScrollBarVisibility="Auto">
+            <ItemsControl ItemsSource="{Binding Sessions}" AutomationProperties.Name="Sessões ativas">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="{x:Type vm:SessionItem}">
+                  <Border BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,0,0,8"
+                          AutomationProperties.Name="{Binding ProfileName, StringFormat=Sessão {0}}">
+                    <StackPanel>
+                      <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding LevelText}" Style="{StaticResource Caption}" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding ProfileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                      </DockPanel>
+                      <TextBlock Text="{Binding RemainingText}" FontSize="36" FontWeight="Light" Foreground="{StaticResource Danger}"
+                                 HorizontalAlignment="Center" AutomationProperties.Name="Tempo restante"
+                                 AutomationProperties.HelpText="{Binding RemainingText}" />
+                      <TextBlock Text="{Binding EndsAtText}" Style="{StaticResource Caption}" HorizontalAlignment="Center" />
+                      <TextBlock Text="{Binding ProgramsText}" Style="{StaticResource Caption}" HorizontalAlignment="Center"
+                                 TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="0,2,0,8" />
+                      <Button Content="{Binding EndButtonText}" Style="{StaticResource DangerButton}" Padding="12,6"
+                              IsEnabled="{Binding CanEndEarly}"
+                              Command="{Binding DataContext.EndSessionCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                              CommandParameter="{Binding}" />
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
 
-            <Button Content="{Binding StartSessionLabel}" Style="{StaticResource PrimaryButton}" Command="{Binding StartSessionCommand}"
-                    Visibility="{Binding CanEditRules, Converter={StaticResource BoolToVisibility}}" Padding="16,10" />
-            <Button Content="Encerrar sessão" Style="{StaticResource DangerButton}" Command="{Binding EndSessionCommand}"
-                    Visibility="{Binding IsSessionActive, Converter={StaticResource BoolToVisibility}}" Padding="16,10"
-                    ToolTip="Nível de desbloqueio Normal: encerra imediatamente" />
+          <Border DockPanel.Dock="Top" Background="{StaticResource WarningSoft}" CornerRadius="6" Padding="10,8" Margin="0,4,0,0"
+                  Visibility="{Binding IsUsingFallbackPolling, Converter={StaticResource BoolToVisibility}}">
+            <TextBlock Style="{StaticResource Caption}" Foreground="{StaticResource WarningText}"
+                       Text="O monitor WMI não está disponível; usando verificação a cada 3 segundos." />
+          </Border>
 
-            <Border Background="{StaticResource WarningSoft}" CornerRadius="6" Padding="10,8" Margin="0,12,0,0"
-                    Visibility="{Binding IsUsingFallbackPolling, Converter={StaticResource BoolToVisibility}}">
-              <TextBlock Style="{StaticResource Caption}" Foreground="{StaticResource WarningText}"
-                         Text="O monitor WMI não está disponível; usando verificação a cada 3 segundos." />
-            </Border>
-          </StackPanel>
-
-          <TextBlock DockPanel.Dock="Top" Text="Atividade recente" FontWeight="SemiBold" Margin="0,20,0,6" />
+          <TextBlock DockPanel.Dock="Top" Text="Atividade recente" FontWeight="SemiBold" Margin="0,16,0,6" />
           <ListBox ItemsSource="{Binding Activity}" BorderBrush="{StaticResource CardBorder}" FontSize="12"
                    Foreground="{StaticResource TextSecondary}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                    AutomationProperties.Name="Atividade recente">
