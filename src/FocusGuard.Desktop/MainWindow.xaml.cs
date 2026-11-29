@@ -22,13 +22,13 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private void OnDrop(object sender, DragEventArgs e)
+    private async void OnDrop(object sender, DragEventArgs e)
     {
+        e.Handled = true;
         if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
         {
-            _viewModel.AddPaths(files);
+            // Erros de comunicação viram mensagem no painel dentro de AddPathsAsync.
+            await _viewModel.AddPathsAsync(files);
         }
-
-        e.Handled = true;
     }
 }

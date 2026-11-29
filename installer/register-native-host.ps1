@@ -29,7 +29,7 @@ $hostName = 'com.focusguard.host'
 
 if (-not $HostPath) {
     $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-    $HostPath = Join-Path $scriptDir '..\src\FocusGuard.NativeHost\bin\Debug\net9.0\FocusGuard.NativeHost.exe'
+    $HostPath = Join-Path $scriptDir '..\src\FocusGuard.NativeHost\bin\Debug\net9.0-windows\FocusGuard.NativeHost.exe'
 }
 
 if (-not (Test-Path -LiteralPath $HostPath)) {

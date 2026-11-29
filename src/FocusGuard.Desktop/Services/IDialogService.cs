@@ -1,5 +1,6 @@
-using FocusGuard.Application;
+using FocusGuard.Application.Control;
 using FocusGuard.Application.Profiles;
+using FocusGuard.Infrastructure.Control;
 using FocusGuard.Domain.Schedules;
 using FocusGuard.Domain.Sessions;
 
@@ -21,7 +22,7 @@ public interface IDialogService
     /// <summary>Retorna o texto digitado ou <c>null</c> se cancelado.</summary>
     string? PromptText(string title, string label, string initialValue);
 
-    UnlockPolicyChoice? ChooseUnlockPolicy(string profileName, UnlockPolicy current);
+    UnlockPolicyChoice? ChooseUnlockPolicy(string profileName, UnlockLevel currentLevel, bool hasPassword);
 
     /// <summary>Cria (<paramref name="current"/> nulo) ou edita uma rotina; <c>null</c> se cancelado.</summary>
     ScheduleChoice? EditSchedule(string profileName, Schedule? current);
@@ -32,5 +33,5 @@ public interface IDialogService
     IReadOnlyList<string> PickRunningApplications(string profileName, IReadOnlyList<RunningApplicationCandidate> candidates);
 
     /// <summary>Conduz o desafio de desbloqueio. Retorna verdadeiro se a sessão foi encerrada.</summary>
-    bool RunUnlock(FocusService focus, FocusSession session);
+    bool RunUnlock(ControlClient engine, SessionDto session);
 }

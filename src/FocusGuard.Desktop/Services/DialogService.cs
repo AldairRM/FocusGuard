@@ -1,7 +1,8 @@
 using System.Windows;
-using FocusGuard.Application;
+using FocusGuard.Application.Control;
 using FocusGuard.Application.Profiles;
 using FocusGuard.Desktop.Views;
+using FocusGuard.Infrastructure.Control;
 using FocusGuard.Domain.Schedules;
 using FocusGuard.Domain.Sessions;
 
@@ -30,9 +31,9 @@ public sealed class DialogService : IDialogService
         return dialog.ShowDialog() == true ? dialog.Value : null;
     }
 
-    public UnlockPolicyChoice? ChooseUnlockPolicy(string profileName, UnlockPolicy current)
+    public UnlockPolicyChoice? ChooseUnlockPolicy(string profileName, UnlockLevel currentLevel, bool hasPassword)
     {
-        var dialog = new UnlockPolicyDialog(profileName, current) { Owner = Owner };
+        var dialog = new UnlockPolicyDialog(profileName, currentLevel, hasPassword) { Owner = Owner };
         return dialog.ShowDialog() == true ? dialog.Choice : null;
     }
 
@@ -54,9 +55,9 @@ public sealed class DialogService : IDialogService
         return dialog.ShowDialog() == true ? dialog.SelectedPaths : [];
     }
 
-    public bool RunUnlock(FocusService focus, FocusSession session)
+    public bool RunUnlock(ControlClient engine, SessionDto session)
     {
-        var dialog = new UnlockDialog(focus, session) { Owner = Owner };
+        var dialog = new UnlockDialog(engine, session) { Owner = Owner };
         dialog.ShowDialog();
         return dialog.Ended;
     }

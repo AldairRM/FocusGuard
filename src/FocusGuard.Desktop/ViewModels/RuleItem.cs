@@ -1,15 +1,15 @@
 using System.IO;
-using FocusGuard.Domain.Applications;
+using FocusGuard.Application.Control;
 
 namespace FocusGuard.Desktop.ViewModels;
 
-public sealed class RuleItem(ApplicationRule rule)
+public sealed class RuleItem(ApplicationRuleDto rule)
 {
     public Guid Id => rule.Id;
 
     public string DisplayName => rule.DisplayName;
 
-    public string ExecutablePath => rule.ExecutablePath.Value;
+    public string ExecutablePath => rule.ExecutablePath;
 
     public string Source => rule.SourceShortcutPath is null
         ? "Executável"

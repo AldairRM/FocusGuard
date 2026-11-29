@@ -230,7 +230,52 @@ public sealed class ProfileService(
     /// Cadastra um <c>.exe</c> ou <c>.lnk</c>. Permitido durante sessões (reforça o perfil), mas só vale
     /// a partir da próxima sessão: a sessão em andamento usa o snapshot do início.
     /// </summary>
-    public RuleRegistrationResult AddApplicationRule(Guid profileId, string filePath)
+    public RuleRegistrationResult AddApplicationRule(Guid profileId, string filePath) =>
+        AddRule(profileId, () => registration.CreateRule(filePath));
+
+    /// <summary>
+    /// Cadastra um executável já resolvido pelo painel. O atalho é lido no contexto do usuário (o
+    /// motor roda como serviço e veria outro perfil); aqui só se aceita <c>.exe</c>, revalidado como
+    /// em <see cref="AddApplicationRule"/>. Nome e atalho de origem são apenas para exibição.
+    /// </summary>
+    public RuleRegistrationResult AddResolvedApplicationRule(Guid profileId, string executablePath, string? displayName, string? sourceShortcutPath)
+    {
+        if (string.IsNullOrWhiteSpace(executablePath))
+        {
+            return RuleRegistrationResult.Failure(RuleRegistrationError.InvalidPath);
+        }
+
+        if (!Path.GetExtension(executablePath.Trim().Trim('"')).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return RuleRegistrationResult.Failure(RuleRegistrationError.UnsupportedFileType, executablePath);
+        }
+
+        return AddRule(profileId, () =>
+        {
+            var result = registration.CreateRule(executablePath);
+            if (!result.Succeeded)
+            {
+                return result;
+            }
+
+            var rule = result.Rule!;
+            var name = IsDisplayText(displayName, MaxDisplayNameLength) ? displayName!.Trim() : rule.DisplayName;
+            var shortcut = IsDisplayText(sourceShortcutPath, MaxShortcutPathLength)
+                && Path.IsPathFullyQualified(sourceShortcutPath!)
+                && sourceShortcutPath!.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)
+                    ? sourceShortcutPath
+                    : null;
+            return RuleRegistrationResult.Success(new ApplicationRule(rule.Id, rule.ExecutablePath, name, shortcut));
+        });
+    }
+
+    private const int MaxDisplayNameLength = 200;
+    private const int MaxShortcutPathLength = 1024;
+
+    private static bool IsDisplayText(string? text, int maxLength) =>
+        !string.IsNullOrWhiteSpace(text) && text.Length <= maxLength && !text.Any(char.IsControl);
+
+    private RuleRegistrationResult AddRule(Guid profileId, Func<RuleRegistrationResult> create)
     {
         RuleRegistrationResult result;
         lock (_gate)
@@ -241,7 +286,7 @@ public sealed class ProfileService(
                 return RuleRegistrationResult.Failure(RuleRegistrationError.ProfileNotFound);
             }
 
-            result = registration.CreateRule(filePath);
+            result = create();
             if (!result.Succeeded)
             {
                 logger.LogInformation("Cadastro recusado ({Error}).", result.Error);
@@ -351,8 +396,23 @@ public sealed class ProfileService(
     public IReadOnlyList<RunningApplicationCandidate> GetRunningApplications(Guid profileId)
     {
         var profile = repository.Find(profileId);
-        var byPath = new Dictionary<ExecutablePath, bool>();
+        return FindRunningApplications(processes, registration, path => profile?.FindRule(path) is not null);
+    }
 
+    /// <summary>
+    /// Lista os programas em execução que podem ser cadastrados. Usado também pelo painel, que roda
+    /// no contexto do usuário (o serviço não enxerga as janelas da sessão do usuário).
+    /// </summary>
+    public static IReadOnlyList<RunningApplicationCandidate> FindRunningApplications(
+        IProcessController processes,
+        RuleRegistrationService registration,
+        Func<ExecutablePath, bool> isInProfile)
+    {
+        ArgumentNullException.ThrowIfNull(processes);
+        ArgumentNullException.ThrowIfNull(registration);
+        ArgumentNullException.ThrowIfNull(isInProfile);
+
+        var byPath = new Dictionary<ExecutablePath, bool>();
         foreach (var app in processes.GetRunningApplications())
         {
             if (app.ProcessId == Environment.ProcessId
@@ -372,7 +432,7 @@ public sealed class ProfileService(
                     p.Key,
                     registration.GetDisplayName(p.Key) ?? p.Key.FileNameWithoutExtension,
                     p.Value,
-                    profile?.FindRule(p.Key) is not null))
+                    isInProfile(p.Key)))
                 .OrderByDescending(c => c.HasVisibleWindow)
                 .ThenBy(c => c.DisplayName, StringComparer.CurrentCultureIgnoreCase),
         ];

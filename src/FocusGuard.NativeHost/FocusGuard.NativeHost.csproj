@@ -6,14 +6,15 @@
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>$(FocusGuardTfm)</TargetFramework>
+    <TargetFramework>$(FocusGuardTfm)-windows</TargetFramework>
     <RootNamespace>FocusGuard.NativeHost</RootNamespace>
     <AssemblyName>FocusGuard.NativeHost</AssemblyName>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\FocusGuard.Application\FocusGuard.Application.csproj" />
+    <!-- Infrastructure: verificação de quem serve o pipe (serviço FocusGuard ou processo do usuário). -->
+    <ProjectReference Include="..\FocusGuard.Infrastructure\FocusGuard.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>

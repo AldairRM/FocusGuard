@@ -31,7 +31,8 @@ public sealed class TrayIconService : IDisposable
         _endItem = new MenuItem { Header = "_Encerrar sessão…" };
         _endItem.Click += (_, _) => OpenRequested?.Invoke(this, EventArgs.Empty);
 
-        var exitItem = new MenuItem { Header = "_Sair do FocusGuard" };
+        // O bloqueio é do serviço: sair só fecha o painel.
+        var exitItem = new MenuItem { Header = "_Fechar o painel" };
         exitItem.Click += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
 
         var menu = new ContextMenu();

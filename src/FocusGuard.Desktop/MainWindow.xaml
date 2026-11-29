@@ -77,13 +77,12 @@
       </StackPanel>
     </DockPanel>
 
-    <!-- Aviso do protótipo -->
+    <!-- Conexão com o serviço (motor) ou aviso de recuperação dos dados; oculto quando não há aviso -->
     <Border Grid.Row="1" Background="{StaticResource WarningSoft}" BorderBrush="{StaticResource WarningBorder}"
-            BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,0,0,16">
-      <TextBlock TextWrapping="Wrap" Foreground="{StaticResource WarningText}" FontSize="13">
-        <Run FontWeight="SemiBold" Text="Protótipo (Etapa 3):" />
-        <Run Text="perfis e sessões ficam salvos neste computador e a sessão é retomada ao reabrir o FocusGuard, sem reiniciar a contagem. Rotinas e o bloqueio de programas só funcionam com o FocusGuard aberto (pode ficar oculto na bandeja). Com ele fechado, a extensão do Brave mantém as últimas regras de sites até expirarem." />
-      </TextBlock>
+            BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,0,0,16"
+            Tag="{Binding EngineNotice}" Style="{StaticResource HiddenWhenNull}">
+      <TextBlock TextWrapping="Wrap" Foreground="{StaticResource WarningText}" FontSize="13"
+                 Text="{Binding EngineNotice}" AutomationProperties.LiveSetting="Assertive" />
     </Border>
 
     <Grid Grid.Row="2">

@@ -8,7 +8,7 @@ export interface StoredState {
   readonly receivedAtUtc: string | null;
   /** O NativeHost respondeu (o registro do host e a extensão estão corretos). */
   readonly hostAvailable: boolean;
-  /** O FocusGuard (motor) está aberto e conectado ao host. */
+  /** O motor (serviço FocusGuard) está em execução e conectado ao host. */
   readonly engineConnected: boolean;
   readonly lastError: string | null;
   /** O limite de regras do navegador foi atingido. */

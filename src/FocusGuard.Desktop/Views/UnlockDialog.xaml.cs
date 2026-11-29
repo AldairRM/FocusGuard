@@ -2,35 +2,36 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
-using FocusGuard.Application;
+using FocusGuard.Application.Control;
 using FocusGuard.Application.Sessions;
 using FocusGuard.Desktop.ViewModels;
 using FocusGuard.Domain.Sessions;
+using FocusGuard.Infrastructure.Control;
 
 namespace FocusGuard.Desktop.Views;
 
 /// <summary>
-/// Apresenta o desafio de desbloqueio. Quem decide se a sessão pode terminar é o
-/// <see cref="FocusService"/>; este diálogo só coleta a resposta e mostra o resultado.
+/// Apresenta o desafio de desbloqueio. Quem decide se a sessão pode terminar é o motor (serviço),
+/// pelo pipe; este diálogo só coleta a resposta e mostra o resultado.
 /// </summary>
 public partial class UnlockDialog : Window
 {
-    private readonly FocusService _focus;
-    private readonly FocusSession _session;
+    private readonly ControlClient _engine;
+    private readonly SessionDto _session;
     private readonly DispatcherTimer _timer;
     private DateTimeOffset? _availableAtUtc;
     private string? _challengeText;
 
-    public UnlockDialog(FocusService focus, FocusSession session)
+    public UnlockDialog(ControlClient engine, SessionDto session)
     {
         InitializeComponent();
-        _focus = focus;
+        _engine = engine;
         _session = session;
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _timer.Tick += (_, _) => UpdateWait();
         Closed += (_, _) => _timer.Stop();
 
-        var level = session.UnlockPolicy.Level;
+        var level = session.UnlockLevel;
         Heading.Text = $"Sessão “{session.ProfileName}” · nível {UnlockLevelText.Name(level)}";
         const string Release = "Os programas deste perfil serão liberados, exceto os bloqueados por outras sessões ativas.";
 
@@ -43,7 +44,7 @@ public partial class UnlockDialog : Window
             case UnlockLevel.Moderate:
                 Instructions.Text = $"Aguarde 60 segundos para poder encerrar. Se mudar de ideia, continue focado. {Release}";
                 WaitText.Visibility = Visibility.Visible;
-                RequestChallenge();
+                Loaded += async (_, _) => await RequestChallengeAsync();
                 break;
 
             case UnlockLevel.Hard:
@@ -53,8 +54,11 @@ public partial class UnlockDialog : Window
                 ResponseBox.CommandBindings.Add(new CommandBinding(ApplicationCommands.Paste, (_, _) => { }, (_, e) => { e.CanExecute = false; e.Handled = true; }));
                 ResponseBox.AllowDrop = false;
                 ResponseBox.ContextMenu = new ContextMenu { Visibility = Visibility.Collapsed };
-                RequestChallenge();
-                Loaded += (_, _) => ResponseBox.Focus();
+                Loaded += async (_, _) =>
+                {
+                    ResponseBox.Focus();
+                    await RequestChallengeAsync();
+                };
                 break;
 
             case UnlockLevel.Protected:
@@ -74,9 +78,19 @@ public partial class UnlockDialog : Window
     /// <summary>Verdadeiro se a sessão foi encerrada.</summary>
     public bool Ended { get; private set; }
 
-    private void RequestChallenge()
+    private async Task RequestChallengeAsync()
     {
-        var challenge = _focus.RequestUnlock(_session.Id);
+        UnlockChallenge? challenge;
+        try
+        {
+            challenge = await _engine.RequestUnlockAsync(_session.Id);
+        }
+        catch (Exception ex) when (ex is EngineUnavailableException or ControlCommandException)
+        {
+            ShowMessage(ex.Message);
+            return;
+        }
+
         if (challenge is null)
         {
             ShowSessionGone();
@@ -107,7 +121,7 @@ public partial class UnlockDialog : Window
             return;
         }
 
-        var remaining = _availableAtUtc.Value - _focus.UtcNow;
+        var remaining = _availableAtUtc.Value - DateTimeOffset.UtcNow;
         var ready = remaining <= TimeSpan.Zero;
         WaitText.Text = ready ? "Pronto" : TimeFormat.Remaining(remaining);
         ConfirmButton.IsEnabled = ready;
@@ -129,7 +143,7 @@ public partial class UnlockDialog : Window
 
     private async void OnConfirm(object sender, RoutedEventArgs e)
     {
-        var level = _session.UnlockPolicy.Level;
+        var level = _session.UnlockLevel;
         var response = level switch
         {
             UnlockLevel.Hard => ResponseBox.Text,
@@ -141,8 +155,13 @@ public partial class UnlockDialog : Window
         EndSessionResult result;
         try
         {
-            // A verificação de senha (PBKDF2) é lenta de propósito: fora da thread de UI.
-            result = await Task.Run(() => _focus.TryEndSession(_session.Id, response));
+            // O serviço verifica (a senha com PBKDF2, lento de propósito); a UI não bloqueia.
+            result = await _engine.EndSessionAsync(_session.Id, response);
+        }
+        catch (Exception ex) when (ex is EngineUnavailableException or ControlCommandException)
+        {
+            ShowMessage(ex.Message);
+            return;
         }
         finally
         {
@@ -169,7 +188,7 @@ public partial class UnlockDialog : Window
                 ShowMessage(level == UnlockLevel.Moderate
                     ? "O prazo para confirmar expirou. Aguarde de novo."
                     : "Um novo desafio foi gerado.");
-                RequestChallenge();
+                await RequestChallengeAsync();
                 return;
 
             case EndSessionStatus.WrongResponse:

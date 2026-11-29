@@ -1,13 +1,17 @@
 namespace FocusGuard.Desktop.Services;
 
 /// <summary>
-/// Garante uma única instância por sessão de usuário. Uma segunda execução apenas sinaliza
-/// a primeira para mostrar o painel e encerra.
+/// Garante uma única instância por sessão de usuário (e por motor: com o pipe trocado por variável
+/// de ambiente, em testes, o painel é outro). Uma segunda execução apenas sinaliza a primeira para
+/// mostrar o painel e encerra.
 /// </summary>
 internal sealed class SingleInstance : IDisposable
 {
-    private const string MutexName = @"Local\FocusGuard.Desktop.Instance";
-    private const string ActivationEventName = @"Local\FocusGuard.Desktop.Activate";
+    private static readonly string Suffix =
+        Environment.GetEnvironmentVariable(Application.Control.ControlProtocol.PipeNameVariable) is { Length: > 0 } pipe ? "." + pipe : "";
+
+    private static readonly string MutexName = @"Local\FocusGuard.Desktop.Instance" + Suffix;
+    private static readonly string ActivationEventName = @"Local\FocusGuard.Desktop.Activate" + Suffix;
 
     private readonly Mutex _mutex;
     private readonly EventWaitHandle _activation;

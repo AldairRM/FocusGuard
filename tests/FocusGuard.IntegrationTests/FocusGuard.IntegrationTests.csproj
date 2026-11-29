@@ -22,6 +22,8 @@
     <ProjectReference Include="..\FocusGuard.TestTarget\FocusGuard.TestTarget.csproj" />
     <!-- Copia o NativeHost para testar o executável real (stdin/stdout + Named Pipe). -->
     <ProjectReference Include="..\..\src\FocusGuard.NativeHost\FocusGuard.NativeHost.csproj" />
+    <!-- Copia o Worker para testar o motor real em modo console (pipes com nomes únicos, dados temporários). -->
+    <ProjectReference Include="..\..\src\FocusGuard.Worker\FocusGuard.Worker.csproj" />
   </ItemGroup>
 
 </Project>

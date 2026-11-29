@@ -5,8 +5,12 @@
 
 ## Situação atual
 
-- **Etapa autorizada:** 3 — Extensão Brave (usuário, 2026-11-28: "pode commitar e vamos dar
-  continuidade").
+- **Etapa autorizada:** 4 — Windows Service e proteção (usuário, 2026-11-28: "pode publicar sim,
+  aí começa a etapa 4 em sequencia").
+- **Status da Etapa 4:** implementada, com testes automatizados aprovados. Serviço instalado em
+  2026-11-29 (eu rodei o instalador elevado; o usuário aceitou o UAC). Verificado: 4.1, 4.2, 4.7, 4.8
+  e a conexão da extensão (parte do 4.13). Commit e push autorizados; resultados do
+  roteiro 4.3–4.16 (inclui reiniciar o Windows) não foram informados.
 - **Status da Etapa 3:** implementada, com testes automatizados aprovados. No Brave real, o
   usuário confirmou a conexão da extensão com o app depois da correção da chave do registro
   ("funcionou, pode commitar") e autorizou o commit. Ele não detalhou a execução do roteiro
@@ -14,10 +18,12 @@
 - **Etapa 2.5 (rotinas):** aprovada pelo usuário ("perfeito") e commitada com autorização. O
   usuário não detalhou a execução do roteiro R.1–R.14; resultados manuais não foram informados.
 - **Etapa 2:** concluída; validada manualmente pelo usuário em 2026-11-28 ("funcionou tudo").
-- **Git:** Etapa 1 `b6c8c14`; Etapa 2 `afebabc`; Etapa 2.5 `b87ca8c`; Etapa 3 commitada (autorizados).
-- **GitHub:** o usuário autorizou criar um repositório caso não houvesse Git; o repositório Git
-  local já existia, então nada foi publicado. O GitHub CLI (`gh`) não está instalado. Pendente:
-  decisão do usuário sobre o remoto.
+- **Git:** Etapa 1 `b6c8c14`; Etapa 2 `afebabc`; Etapa 2.5 `b87ca8c`; Etapa 3 `2e1e3f8`
+  (autorizados); Etapa 4 commitada e enviada ao GitHub com autorização do usuário (2026-11-29:
+  "pode commitar e subir pro meu git pessoal"). O usuário não relatou o roteiro 4.3–4.16.
+- **GitHub:** o usuário criou `https://github.com/AldairRM/FocusGuard` (privado) e autorizou
+  publicar (2026-11-28). `origin` configurado e `main` enviado até `2e1e3f8`. Push das próximas
+  etapas só com autorização.
 - **Última atualização:** 2026-11-28.
 
 ## Ambiente verificado
@@ -27,7 +33,7 @@
 | SO | Windows 10 Education 10.0.19045, x64 |
 | .NET SDK | 9.0.315 (runtimes 8.0.28 e 9.0.17, incl. WindowsDesktop). **SDK 10 ausente.** |
 | Git | 2.54.0, branch `main` |
-| GitHub CLI | não instalado |
+| GitHub CLI | não instalado (credenciais do GitHub no Git Credential Manager) |
 | NuGet | nuget.org acessível |
 | Node.js / npm | 24.18.0 / 11.16.0 (npmjs acessível) |
 | Brave | instalado (`C:\Program Files\BraveSoftware\Brave-Browser`) |
@@ -36,6 +42,97 @@
 
 Concluída e validada manualmente pelo usuário em 2026-11-27 ("testes manuais feitos"; não detalhou
 falhas nem o teste com a Steam S.1–S.3). Commit `b6c8c14`.
+
+## Etapa 4 — Serviço do Windows e proteção (autorizada em 2026-11-28)
+
+| Item | Status | Evidência |
+|---|---|---|
+| Worker (`FocusGuard.Worker`): serviço (`AddWindowsService`) ou console; banco, restauração, rotinas e pipes no `EngineService` | ✅ código / ⏳ manual 4.1–4.6 | `Worker_process_restores_the_session_after_a_crash_and_refuses_a_second_instance` (processo real, modo console) |
+| Contrato do painel v1 (hello obrigatório, comandos tipados, argumentos validados, estado + eventos por push) | ✅ | `ControlDispatcherTests` (15), `Client_controls_the_engine_and_receives_pushed_state` |
+| Comandos inválidos ou desconhecidos rejeitados; envelope malformado/grande encerra a conexão | ✅ | `Invalid_arguments_and_unknown_commands_*`, `Malformed_envelopes_*`, `Pipe_enforces_hello_and_closes_*` |
+| Autorização: ACL por usuário (dono), negação para a rede, identidade conferida no servidor | ✅ código / ⏳ manual (outro usuário) | `Unauthorized_users_are_disconnected_without_any_response` (servidor recusa SID fora da lista) |
+| Cliente confere o servidor (serviço pelo SCM ou processo do próprio usuário) | ✅ | `Verifier_trusts_own_process_only_on_non_default_pipes_when_the_service_is_installed` |
+| Regras de negócio no motor via pipe (rigoroso, protegido, difícil) | ✅ | `Strict_session_cannot_be_ended_or_weakened_through_the_pipe`, `Protected_*`, `Hard_*` |
+| Estado sem hash de senha | ✅ | `State_never_contains_the_password_hash` |
+| Programas: atalho resolvido no painel; motor só aceita `.exe` e revalida | ✅ | `Applications_from_the_panel_must_be_executables_and_are_revalidated` |
+| Painel como cliente: reconexão, aviso no topo, comandos desabilitados sem serviço, notificações por evento | ✅ código / ⏳ manual 4.2–4.5, 4.9 | Smoke com Worker e painel reais (capturas: conectado, queda, reconexão) |
+| NativeHost com motor SYSTEM (sem `CurrentUserOnly`; verificação do servidor) | ✅ código / ⏳ manual 4.13 | `Native_host_*` (3 testes com processo real) |
+| Instalação do serviço (Program Files, ProgramData com ACL, cópia do banco, recuperação, `--owner-sid`) | ✅ instalado em 2026-11-29 (a pedido do usuário, UAC aceito por ele) | `Running`/`Automatic`; `qfailure`: reiniciar 5 s/10 s/60 s; banco copiado; usuário comum: `ProgramData` acesso negado e `Stop-Service` recusado; painel conectado ao serviço; extensão do Brave conectada via serviço |
+| Reiniciar o Windows restaura a sessão; fechar o painel não encerra a proteção | ⏳ manual 4.4–4.6 | Coberto em modo console pelo teste de queda e restauração do Worker |
+| Aceite manual (roteiro 4.1–4.16) | ⏳ pendente (usuário) | — |
+
+### Comandos executados e resultados reais (2026-11-28)
+
+```text
+dotnet build (solução)            → 0 erros de código; 30 avisos e 6 erros só de cópia (MSB3021/3026/3027):
+                                    o FocusGuard da Etapa 3 aberto pelo usuário (PID 9452) trava
+                                    src\FocusGuard.Desktop\bin. Não foi encerrado.
+dotnet build Desktop -o artifacts\desktop-smoke → 0 avisos, 0 erros
+dotnet test UnitTests             → 225/225 (antes 210)
+dotnet test IntegrationTests      → 38/38 (antes 32), 3 execuções seguidas estáveis (~15 s)
+npm run typecheck / npm test      → sem erros / 22/22; npm run build → extension\dist
+dotnet publish Worker -c Release -o artifacts\worker → ok
+install-service.ps1 -WhatIf       → dono S-1-5-21-…-1001; cópia, ACL, migração do banco, registro e
+                                    início simulados; aviso para fechar o painel aberto; nada criado
+uninstall-service.ps1 -WhatIf     → "Serviço FocusGuard não está instalado"
+smoke (Worker console + painel, dados e pipes isolados) → migrações 1–3, pipes aguardando; painel
+                                    conectado; Worker morto → aviso no topo e comandos desabilitados;
+                                    novo Worker → reconexão automática
+register-native-host.ps1          → executado de novo: o NativeHost agora sai em net9.0-windows
+```
+
+Instalação real (2026-11-29): `dotnet build` com 4 erros só de cópia (NativeHost aberto pelo Brave,
+PID 1976, não encerrado); UnitTests 225/225; `dotnet publish` ok; `install-service.ps1` elevado →
+"Serviço FocusGuard em execução", banco copiado de `%LOCALAPPDATA%`. Verificações como usuário comum:
+`Get-Service` Running/Automatic, `sc.exe qfailure` com 3 reinícios, `ProgramData` com acesso negado,
+`Stop-Service` recusado. Painel aberto: conectado, perfis migrados, "Extensão do Brave: conectada".
+
+**Ainda não testado de verdade:** reinício do Windows, acesso por outro usuário, fonte WMI `Win32_ProcessStartTrace` como SYSTEM e a
+extensão do Brave falando com o serviço. Tudo isso está no roteiro 4.1–4.16.
+
+Problemas encontrados e corrigidos:
+- **Falha de inicialização do Worker:** `RunAsync` descarta o host quando a inicialização falha, então
+  o log da falha quebrava com `ObjectDisposedException` (saída -532462766 em vez de 1). O logger
+  passou a ser obtido antes. Achado pelo teste de segunda instância.
+- **Teste de ACL:** com o servidor rodando como o próprio usuário, o dono do pipe sempre consegue
+  abrir. O teste passou a verificar a recusa pela identidade no servidor; a recusa pela ACL (servidor
+  SYSTEM) fica para o manual.
+- **Precisão:** o banco guarda milissegundos; o teste de restauração compara o fim com tolerância de
+  1 ms (o fim não muda, a contagem não reinicia).
+- **Console do Worker:** acentos ilegíveis na página de código padrão; a saída passou a ser UTF-8.
+
+### Decisões (Etapa 4)
+
+- **Motor e clientes:**
+  - o motor sai do painel: `FocusGuard.Worker` roda como serviço LocalSystem (ou console no
+    desenvolvimento);
+  - o painel e o NativeHost são só clientes; fechar o painel não afeta o bloqueio;
+  - o menu da bandeja passou a "Fechar o painel".
+- **Onde ficam as coisas:**
+  - binário do serviço em `%ProgramFiles%\FocusGuard\Worker` (copiado pelo instalador), para que
+    o usuário comum não troque um executável que roda como SYSTEM;
+  - dados em `%ProgramData%\FocusGuard` com ACL só SYSTEM e Administradores;
+  - na primeira instalação, o banco do usuário é **copiado** (não movido).
+- **Autorização:** só o usuário dono (`--owner-sid`, padrão: o usuário conectado ao console) usa os
+  pipes. Administradores podem parar o serviço; isso é a recuperação de emergência documentada.
+- **Contrato:** contrato próprio do painel (v1), separado do contrato web (só leitura).
+- **Contexto do usuário:**
+  - atalhos `.lnk` e a lista de programas abertos são resolvidos no painel;
+  - o motor revalida o `.exe`.
+- **Falhas e instâncias:**
+  - banco corrompido no serviço: backup automático, banco novo e aviso no painel (sem UI para
+    perguntar);
+  - modo console: recusa iniciar se já há motor (evento global), mas o serviço nunca se recusa,
+    para que um objeto com o mesmo nome não bloqueie a proteção;
+  - com o serviço instalado, painel e NativeHost só confiam no PID do serviço (nos pipes padrão).
+- **Desenvolvimento:**
+  - logs separados: `engine.log` (motor) e `desktop.log` (painel);
+  - a instância única do painel considera o nome do pipe trocado por variável, para testes
+    isolados.
+- **Fora da Etapa 4:** inicialização automática do painel no login fica para a Etapa 6
+  (configurável). O serviço já inicia com o Windows.
+- **Pacote novo:** `Microsoft.Extensions.Hosting.WindowsServices` 10.0.15, a mesma versão das
+  demais `Microsoft.Extensions.*`.
 
 ## Etapa 3 — Extensão do Brave (autorizada em 2026-11-28)
 
@@ -242,20 +339,22 @@ Problemas encontrados e corrigidos na Etapa 2:
   pedido; colar bloqueado na UI (atrito; a validação real é no serviço).
 - Protegido: 5 senhas erradas → 60 s de bloqueio. Senha mínima: 6 caracteres.
 - Dados ilegíveis tratados de forma conservadora: nível desconhecido ou hash corrompido → Rigoroso.
-- Sair pela bandeja: permitido sem sessão ou só com sessões Normais (com confirmação); acima de
-  Normal, recusado (sair suspenderia o bloqueio). Logoff/desligamento sempre permitido.
+- Sair pela bandeja (até a Etapa 3): permitido sem sessão ou só com sessões Normais. Desde a Etapa 4,
+  "Fechar o painel" é sempre permitido (o bloqueio é do serviço). Logoff/desligamento sempre permitido.
 - Repositórios síncronos; operações lentas na UI (hash de senha, listar processos) em `Task.Run`.
 - Log próprio (sem Serilog): 1 MB por arquivo, 5 antigos.
-- Recuperação de emergência documentada no README (Gerenciador de Tarefas; renomear o banco).
-- Sem inicialização automática com o Windows nesta etapa: o usuário reabre o app após reiniciar
-  (inicialização automática/serviço nas Etapas 4/6).
+- Recuperação de emergência documentada no README: um administrador para o serviço
+  (`Stop-Service FocusGuard`).
+- O serviço inicia com o Windows (Etapa 4); o painel ainda não (Etapa 6, configurável).
 
 ## Limitações conhecidas / pendências
 
-- Enquanto o FocusGuard está fechado não há bloqueio e rotinas não começam; a sessão é retomada ao
-  reabrir (Etapa 4). Uma rotina inteira com o app fechado não gera sessão depois.
-- Não inicia com o Windows (Etapas 4/6).
-- Latência de detecção sem admin: ~1–2 s (`WITHIN 1`).
+- Com o serviço parado (só um administrador consegue parar) não há bloqueio nem rotinas; ao
+  iniciar, as sessões são retomadas. Uma rotina inteira com o serviço parado não gera sessão depois.
+- O painel não inicia com o Windows (Etapa 6); notificações só aparecem com ele aberto.
+- O serviço bloqueia o executável em qualquer sessão de usuário do computador.
+- Latência de detecção em modo console (sem admin): ~1–2 s (`WITHIN 1`); como serviço, espera-se
+  `Win32_ProcessStartTrace` (validação manual 4.15).
 - Processos filhos/launchers que sobrevivem ao principal não são tratados.
 - `.url` (jogos Steam) e apps MS Store/AUMID não suportados (Etapa 5).
 - Alterar o relógio do Windows (requer admin) pode encerrar sessões antes; atrasar não prolonga
@@ -274,9 +373,9 @@ Problemas encontrados e corrigidos na Etapa 2:
 
 ## Próximos passos
 
-1. **Usuário:** carregar `extension\dist` em `brave://extensions` (build e registro do host já feitos).
-2. **Usuário:** executar o roteiro 3.1–3.15 no Brave e relatar resultados.
-3. **Usuário:** autorizar o commit da Etapa 3; decidir sobre o GitHub (remoto ainda não configurado).
+1. Serviço já instalado (2026-11-29).
+2. **Usuário:** executar o roteiro 4.3–4.16 (inclui reiniciar o Windows) e relatar resultados.
+3. **Usuário:** autorizar o commit (e o push) da Etapa 4.
 4. **Usuário (opcional):** instalar o SDK .NET 10 para migrar o TFM.
-5. Após validação: Etapa 4 — Worker como Windows Service, Named Pipes autenticados com ACL,
-   inicialização automática e notificações via desktop. Registro real de serviço exige autorização.
+5. Após validação: Etapa 5 — modos avançados (permanente, Pomodoro, limites diários, apps MS
+   Store, estatísticas). A semântica do limite diário precisa ser definida com o usuário antes.

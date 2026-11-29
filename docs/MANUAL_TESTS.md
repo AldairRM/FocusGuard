@@ -171,3 +171,48 @@ Após mudar o código da extensão: `npm run build` e o botão de recarregar da 
 | 3.13 | Crie uma **rotina** que começa em 2 min num perfil com sites. | No horário, a rotina bloqueia os sites (página mostra "rotina de foco"). |
 | 3.14 | Rode `installer\unregister-native-host.ps1` e recarregue a extensão. | Popup: "Sem comunicação com o FocusGuard" (com o motivo); regras já recebidas valem até expirar. Rode o `register` de novo para voltar. |
 | 3.15 | (Privacidade) Em `brave://extensions` → FocusGuard → "service worker" → Console: `chrome.storage.local.get(null).then(console.log)`. | Só aparecem sessões e regras (perfil, fim, sites); nenhum histórico de navegação. |
+
+## Etapa 4 — Serviço do Windows
+
+> Desde a Etapa 4, "abrir/fechar o FocusGuard" nos roteiros anteriores corresponde a iniciar/parar
+> o **serviço** (o painel só mostra e envia comandos). O passo 3.9 passa a ser: com o serviço
+> parado, o popup mostra "Serviço FocusGuard sem conexão — mantendo as últimas regras".
+
+### Preparação (uma vez)
+
+1. Feche o FocusGuard atual pela bandeja (**Sair**). Versões até a Etapa 3 rodam o motor dentro do
+   painel e usam o mesmo banco.
+2. Como usuário comum, na pasta do projeto:
+
+   ```powershell
+   dotnet build
+   dotnet publish src\FocusGuard.Worker -c Release -o artifacts\worker
+   ```
+
+3. Em um PowerShell **como administrador**, na pasta do projeto:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File installer\install-service.ps1
+   ```
+
+   A saída mostra o usuário dono (o seu) e termina com "Serviço FocusGuard em execução".
+4. Abra o painel: `src\FocusGuard.Desktop\bin\Debug\net9.0-windows\FocusGuard.exe`.
+
+| # | Passo | Resultado esperado |
+|---|---|---|
+| 4.1 | PowerShell comum: `Get-Service FocusGuard \| Select-Object Status, StartType` e `sc.exe qfailure FocusGuard`. | `Running`, `Automatic`; ações de falha: reiniciar após 5000, 10000 e 60000 ms. |
+| 4.2 | Olhe o painel. | Sem aviso no topo; perfis, programas, sites e rotinas de antes aparecem (copiados para o serviço). Atividade: "Conectado ao serviço FocusGuard". |
+| 4.3 | No perfil de teste com o `FocusGuard.TestTarget.exe`, inicie uma sessão de **10 min**. Abra o TestTarget. | Encerrado em ~1 s; notificação "Programa bloqueado" com o horário de liberação. |
+| 4.4 | Bandeja → **Fechar o painel** (confirme). Abra o TestTarget de novo. | O painel some da bandeja e **o TestTarget continua sendo encerrado**. |
+| 4.5 | Abra o painel de novo. | A sessão aparece com o tempo restante correto (não reiniciou). |
+| 4.6 | Com a sessão ativa, **reinicie o Windows**. Após o login, **sem abrir o painel**, abra o TestTarget. | Encerrado: o serviço iniciou sozinho e retomou a sessão. Ao abrir o painel, o fim é o mesmo de antes. |
+| 4.7 | PowerShell **comum**: `Stop-Service FocusGuard`. | Recusado (acesso negado): um usuário comum não para o serviço. |
+| 4.8 | PowerShell **comum**: `Get-ChildItem $env:ProgramData\FocusGuard`. | Acesso negado: banco e logs do serviço só para SYSTEM e Administradores. |
+| 4.9 | PowerShell **como administrador**: `Stop-Process -Name FocusGuard.Worker -Force` (simula uma queda). Observe o painel. | Aviso "conexão perdida" no topo e comandos desabilitados; em até ~10 s o serviço volta sozinho (`Get-Service`: Running), o painel reconecta e a sessão continua. |
+| 4.10 | Perfil **Rigoroso**: inicie uma sessão e tente **Encerrar** e **Alterar nível**. | Recusados pelo serviço; o painel explica. Fechar o painel continua permitido e o bloqueio segue. |
+| 4.11 | Perfil **Protegido** (senha) e **Difícil**: encerre antes do fim. | Senha errada recusada, certa aceita; Difícil exige o texto. Tudo validado pelo serviço. |
+| 4.12 | Com o serviço rodando: `dotnet run --project src\FocusGuard.Worker`. | Recusa iniciar: "O serviço FocusGuard já está em execução; o modo console não é necessário." |
+| 4.13 | Brave: recarregue a extensão. Abra o popup; inicie uma sessão com sites e **feche o painel**. | Popup "Conectado ao FocusGuard"; os sites são bloqueados mesmo com o painel fechado. |
+| 4.14 | **Emergência**: PowerShell como administrador, `Stop-Service FocusGuard` durante uma sessão rigorosa. Abra o TestTarget. Depois `Start-Service FocusGuard`. | Parado: o TestTarget abre normalmente e o painel mostra o aviso. Iniciado: a sessão volta (mesmo fim) e o TestTarget é encerrado de novo. |
+| 4.15 | (Diagnóstico) PowerShell como administrador: `Get-Content $env:ProgramData\FocusGuard\logs\engine.log -Tail 30`. | Mostra "Motor iniciando (serviço)", a fonte WMI (esperado: `Win32_ProcessStartTrace`) e as sessões; nenhuma senha ou texto de desbloqueio. |
+| 4.16 | (Opcional, no fim) PowerShell como administrador: `installer\uninstall-service.ps1`. | Serviço removido; `%ProgramFiles%\FocusGuard` apagado; dados mantidos em `%ProgramData%\FocusGuard`. Para voltar: `install-service.ps1`. |

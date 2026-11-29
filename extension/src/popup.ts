@@ -10,7 +10,7 @@ function render(state: StoredState): void {
     status.textContent = "Conectado ao FocusGuard";
     status.className = "status ok";
   } else if (state.hostAvailable) {
-    status.textContent = "FocusGuard fechado — mantendo as últimas regras";
+    status.textContent = "Serviço FocusGuard sem conexão — mantendo as últimas regras";
     status.className = "status warn";
   } else {
     status.textContent = "Sem comunicação com o FocusGuard";

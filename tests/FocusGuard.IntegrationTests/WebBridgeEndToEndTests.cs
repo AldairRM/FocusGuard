@@ -120,7 +120,7 @@ public sealed class WebBridgeEndToEndTests : IDisposable
         // Motor fecha: o host avisa, e a extensão mantém as últimas regras.
         _server.Dispose();
         var status = await ReadUntilAsync(stdout, m => Type(m) == "status" && !m.GetProperty("connected").GetBoolean());
-        Assert.Contains("não está aberto", status.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Contains("não está em execução", status.GetProperty("message").GetString(), StringComparison.Ordinal);
 
         // Navegador fecha a porta: o host termina normalmente.
         stdin.Close();

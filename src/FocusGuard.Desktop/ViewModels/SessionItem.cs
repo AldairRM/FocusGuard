@@ -1,11 +1,11 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using FocusGuard.Domain.Sessions;
+using FocusGuard.Application.Control;
 
 namespace FocusGuard.Desktop.ViewModels;
 
-public sealed partial class SessionItem(FocusSession session) : ObservableObject
+public sealed partial class SessionItem(SessionDto session) : ObservableObject
 {
-    public FocusSession Session { get; } = session;
+    public SessionDto Session { get; } = session;
 
     public Guid Id => Session.Id;
 
@@ -15,9 +15,9 @@ public sealed partial class SessionItem(FocusSession session) : ObservableObject
         ? $"Rotina · termina às {Session.EndsAtUtc.ToLocalTime():HH:mm}"
         : $"Termina às {Session.EndsAtUtc.ToLocalTime():HH:mm:ss}";
 
-    public string LevelText => $"Nível {UnlockLevelText.Name(Session.UnlockPolicy.Level)}";
+    public string LevelText => $"Nível {UnlockLevelText.Name(Session.UnlockLevel)}";
 
-    public bool CanEndEarly => Session.UnlockPolicy.AllowsEarlyEnd;
+    public bool CanEndEarly => Session.AllowsEarlyEnd;
 
     public string EndButtonText => CanEndEarly ? "Encerrar…" : "Sem encerramento antecipado";
 
@@ -25,8 +25,8 @@ public sealed partial class SessionItem(FocusSession session) : ObservableObject
     {
         get
         {
-            var names = Session.Rules.Rules.Select(r => r.DisplayName)
-                .Concat(Session.WebsiteRules.Where(r => !r.IsException).Select(r => r.Pattern))
+            var names = Session.ApplicationRules.Select(r => r.DisplayName)
+                .Concat(Session.WebsiteRules.Where(r => !r.IsException).Select(r => r.ToDomain().Pattern))
                 .ToList();
             return names.Count <= 3 ? string.Join(", ", names) : $"{string.Join(", ", names.Take(3))} e mais {names.Count - 3}";
         }

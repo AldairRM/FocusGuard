@@ -1,6 +1,8 @@
 using System.IO.Pipes;
+using System.Security.Principal;
 using System.Text.Json;
 using FocusGuard.Application.Web;
+using FocusGuard.Infrastructure.Pipes;
 
 namespace FocusGuard.NativeHost;
 
@@ -9,7 +11,7 @@ namespace FocusGuard.NativeHost;
 /// <list type="bullet">
 /// <item>stdout é exclusivo do protocolo; diagnóstico vai para stderr.</item>
 /// <item>Pedidos da extensão são validados (tamanho, JSON, tipo, versão); só leitura é repassada.</item>
-/// <item>Sem o FocusGuard aberto, informa <c>status: connected=false</c> e tenta reconectar; a
+/// <item>Sem o motor (serviço FocusGuard) em execução, informa <c>status: connected=false</c> e tenta reconectar; a
 /// extensão mantém as últimas regras válidas.</item>
 /// <item>Termina quando o navegador fecha o stdin.</item>
 /// </list>
@@ -116,7 +118,9 @@ internal sealed class NativeHostRelay(Stream input, Stream output, string pipeNa
     {
         while (!cancellationToken.IsCancellationRequested)
         {
-            var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            // O motor roda como serviço (SYSTEM), então CurrentUserOnly não serve: a identidade do
+            // servidor é conferida por PipeServerVerifier. Identificação: o servidor não age por nós.
+            var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
             try
             {
                 await pipe.ConnectAsync(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
@@ -132,6 +136,15 @@ internal sealed class NativeHostRelay(Stream input, Stream output, string pipeNa
             {
                 await pipe.DisposeAsync().ConfigureAwait(false);
                 throw;
+            }
+
+            if (!PipeServerVerifier.IsTrusted(pipe, pipeName == WebProtocol.DefaultPipeName, out var reason))
+            {
+                Log($"Pipe recusado: {reason}.");
+                await pipe.DisposeAsync().ConfigureAwait(false);
+                await ReportConnectionAsync(false, force: false, cancellationToken).ConfigureAwait(false);
+                await Task.Delay(reconnectDelay * 3, cancellationToken).ConfigureAwait(false);
+                continue;
             }
 
             _pipe = pipe;
@@ -209,7 +222,7 @@ internal sealed class NativeHostRelay(Stream input, Stream output, string pipeNa
         _lastReportedConnected = connected;
         var message = connected
             ? "Conectado ao FocusGuard."
-            : "O FocusGuard não está aberto. As últimas regras recebidas continuam valendo até expirarem.";
+            : "O serviço FocusGuard não está em execução. As últimas regras recebidas continuam valendo até expirarem.";
         await SendAsync(new WebStatusMessage(connected, message), cancellationToken).ConfigureAwait(false);
     }
 

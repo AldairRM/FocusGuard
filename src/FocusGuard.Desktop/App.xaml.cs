@@ -1,16 +1,11 @@
 using System.ComponentModel;
-using System.IO;
 using System.Windows;
 using System.Windows.Threading;
-using FocusGuard.Application;
-using FocusGuard.Application.Persistence;
-using FocusGuard.Application.Schedules;
 using FocusGuard.Desktop.Services;
 using FocusGuard.Desktop.ViewModels;
 using FocusGuard.Infrastructure;
+using FocusGuard.Infrastructure.Control;
 using FocusGuard.Infrastructure.Logging;
-using FocusGuard.Infrastructure.Persistence;
-using FocusGuard.Infrastructure.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -18,9 +13,9 @@ using Microsoft.Extensions.Logging;
 namespace FocusGuard.Desktop;
 
 /// <summary>
-/// Composição do protótipo: o motor roda neste processo (sem dependência da UI) e a janela
-/// apenas o controla. Fechar a janela oculta; sair pelo menu da bandeja suspende a proteção até
-/// o FocusGuard ser aberto de novo, quando as sessões persistidas são retomadas.
+/// Painel do FocusGuard (Etapa 4): cliente do motor, que roda no serviço FocusGuard (ou em modo
+/// console no desenvolvimento). Fechar a janela oculta; sair pela bandeja só fecha o painel — a
+/// proteção continua no serviço.
 /// </summary>
 public partial class App : System.Windows.Application
 {
@@ -44,13 +39,14 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        // Logs do painel ficam no perfil do usuário; os do motor, na pasta de dados do serviço.
         var paths = FocusGuardPaths.FromEnvironment();
         var builder = Host.CreateApplicationBuilder(e.Args);
         builder.Logging.ClearProviders();
         builder.Logging.SetMinimumLevel(LogLevel.Debug);
         builder.Logging.AddDebug();
-        builder.Logging.AddProvider(new FileLoggerProvider(new FileLoggerOptions { Directory = paths.LogDirectory }));
-        builder.Services.AddFocusGuardEngine(paths);
+        builder.Logging.AddProvider(new FileLoggerProvider(new FileLoggerOptions { Directory = paths.LogDirectory, FileName = "desktop.log" }));
+        builder.Services.AddFocusGuardClient();
         builder.Services.AddSingleton<IFilePicker, FilePicker>();
         builder.Services.AddSingleton<IDialogService, DialogService>();
         builder.Services.AddSingleton<MainViewModel>();
@@ -59,27 +55,9 @@ public partial class App : System.Windows.Application
         _host = builder.Build();
 
         _logger = _host.Services.GetRequiredService<ILogger<App>>();
-        _logger.LogInformation("FocusGuard iniciado. Dados em {DataDirectory}.", paths.DataDirectory);
+        _logger.LogInformation("Painel do FocusGuard iniciado.");
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         SessionEnding += (_, _) => _exiting = true; // logoff/desligamento: nunca bloquear
-
-        if (!InitializeDatabase(_host.Services.GetRequiredService<SqliteDatabase>()))
-        {
-            _exiting = true;
-            Shutdown();
-            return;
-        }
-
-        IReadOnlyList<Domain.Sessions.FocusSession> restored = [];
-        try
-        {
-            restored = _host.Services.GetRequiredService<FocusService>().RestoreSessions();
-        }
-        catch (StorageException ex)
-        {
-            _logger.LogError(ex, "Falha ao restaurar sessões.");
-            MessageBox.Show($"Não foi possível retomar as sessões salvas:\n\n{ex.Message}", "FocusGuard", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
 
         _window = _host.Services.GetRequiredService<MainWindow>();
         MainWindow = _window;
@@ -90,62 +68,11 @@ public partial class App : System.Windows.Application
         _tray.ExitRequested += (_, _) => RequestExit();
         _singleInstance.ActivationRequested += (_, _) => Dispatcher.BeginInvoke(ShowMainWindow);
 
-        _host.Services.GetRequiredService<MainViewModel>().ReportRestoredSessions(restored);
-
-        // Depois de restaurar: uma rotina em andamento com sessão já salva não gera outra.
-        _host.Services.GetRequiredService<ScheduleRunner>().Start();
-
-        // Pipe local para o NativeHost do Brave (só o usuário atual; sem portas de rede).
-        _host.Services.GetRequiredService<WebPipeServer>().Start();
+        _host.Services.GetRequiredService<ControlClient>().Start();
 
         if (!e.Args.Contains("--minimized", StringComparer.OrdinalIgnoreCase))
         {
             ShowMainWindow();
-        }
-    }
-
-    /// <summary>
-    /// Aplica migrações. Se o arquivo estiver corrompido ou ilegível, oferece movê-lo para um backup
-    /// (nada é apagado) e começar com um banco novo.
-    /// </summary>
-    private bool InitializeDatabase(SqliteDatabase database)
-    {
-        try
-        {
-            database.Initialize();
-            return true;
-        }
-        catch (StorageException ex)
-        {
-            _logger!.LogError(ex, "Falha ao abrir o banco de dados {Path}.", database.DatabasePath);
-
-            var answer = MessageBox.Show(
-                $"Não foi possível abrir os dados do FocusGuard:\n\n{ex.Message}\n\nArquivo: {database.DatabasePath}\n\n" +
-                "Deseja mover esse arquivo para um backup e começar com dados novos? Perfis e sessões salvos não serão carregados, " +
-                "mas o arquivo antigo será preservado ao lado do original.\n\nEscolha Não para sair sem alterar nada.",
-                "FocusGuard — dados locais",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Error,
-                MessageBoxResult.No);
-
-            if (answer != MessageBoxResult.Yes)
-            {
-                return false;
-            }
-        }
-
-        try
-        {
-            var backup = database.MoveToBackup(DateTimeOffset.Now);
-            database.Initialize();
-            MessageBox.Show($"Dados recriados. O arquivo anterior foi preservado em:\n{backup}", "FocusGuard", MessageBoxButton.OK, MessageBoxImage.Information);
-            return true;
-        }
-        catch (Exception ex) when (ex is StorageException or IOException or UnauthorizedAccessException)
-        {
-            _logger!.LogError(ex, "Falha ao recriar o banco de dados.");
-            MessageBox.Show($"Não foi possível recriar os dados:\n\n{ex.Message}", "FocusGuard", MessageBoxButton.OK, MessageBoxImage.Error);
-            return false;
         }
     }
 
@@ -172,51 +99,34 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        // Fechar = ocultar. O motor continua rodando e o ícone da bandeja reabre o painel.
+        // Fechar = ocultar. O ícone da bandeja reabre o painel e mostra as notificações.
         e.Cancel = true;
         _window!.Hide();
 
         if (!_hiddenHintShown)
         {
             _hiddenHintShown = true;
-            _tray?.ShowInfo("O FocusGuard continua em execução", "Use o ícone na bandeja para reabrir o painel ou sair.");
+            _tray?.ShowInfo("O FocusGuard continua em execução", "Use o ícone na bandeja para reabrir o painel. O bloqueio é feito pelo serviço.");
         }
     }
 
     /// <summary>
-    /// Sair suspende o bloqueio, então só é permitido quando isso não contorna o nível de
-    /// desbloqueio: com sessão acima de Normal ativa, é preciso encerrá-la (ou aguardar) antes.
+    /// Fechar o painel não suspende o bloqueio (feito pelo serviço), então é sempre permitido; só
+    /// avisa que as notificações param até o painel ser aberto de novo.
     /// </summary>
     private void RequestExit()
     {
         var viewModel = _host!.Services.GetRequiredService<MainViewModel>();
-        var blocking = viewModel.SessionsBlockingExit;
-        if (blocking.Count > 0)
-        {
-            ShowMainWindow();
-            var latest = blocking.MaxBy(s => s.EndsAtUtc)!;
-            MessageBox.Show(
-                _window!,
-                $"Há {(blocking.Count == 1 ? "uma sessão ativa" : $"{blocking.Count} sessões ativas")} com nível de desbloqueio acima de Normal " +
-                $"(“{latest.ProfileName}”, até {latest.EndsAtUtc.ToLocalTime():HH:mm}).\n\n" +
-                "Sair do FocusGuard suspenderia o bloqueio, por isso não é permitido agora. Encerre a sessão pelo painel " +
-                "(respeitando o nível de desbloqueio) ou aguarde o fim.",
-                "Sair do FocusGuard",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
-            return;
-        }
-
-        if (viewModel.ActiveSessions.Count > 0)
+        if (viewModel.HasActiveSessions)
         {
             ShowMainWindow();
             var answer = MessageBox.Show(
                 _window!,
-                "Há sessão de foco ativa. Se você sair, os programas deixam de ser bloqueados enquanto o FocusGuard estiver fechado. " +
-                "A sessão fica salva e é retomada (sem reiniciar a contagem) quando o FocusGuard for aberto de novo.\n\nDeseja sair mesmo assim?",
-                "Sair do FocusGuard",
+                "Há sessão de foco ativa. Ela continua no serviço FocusGuard mesmo com o painel fechado, mas você não verá as notificações " +
+                "nem o tempo restante até abrir o painel de novo.\n\nFechar o painel?",
+                "Fechar o painel",
                 MessageBoxButton.YesNo,
-                MessageBoxImage.Warning,
+                MessageBoxImage.Question,
                 MessageBoxResult.No);
 
             if (answer != MessageBoxResult.Yes)
@@ -234,7 +144,7 @@ public partial class App : System.Windows.Application
     {
         _logger?.LogError(e.Exception, "Erro não tratado na interface.");
         MessageBox.Show(
-            $"Ocorreu um erro inesperado:\n\n{e.Exception.Message}\n\nO bloqueio continua ativo, se houver sessão.",
+            $"Ocorreu um erro inesperado no painel:\n\n{e.Exception.Message}\n\nO bloqueio continua no serviço, se houver sessão.",
             "FocusGuard",
             MessageBoxButton.OK,
             MessageBoxImage.Error);
@@ -243,10 +153,7 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        _logger?.LogInformation("FocusGuard encerrado; sessões ativas permanecem salvas.");
-
-        // O container descarta os singletons em ordem inversa de criação: bandeja, view model,
-        // serviços e BlockingEngine (para o monitor sem marcar as sessões como encerradas).
+        _logger?.LogInformation("Painel do FocusGuard encerrado.");
         _host?.Dispose();
         _singleInstance?.Dispose();
         base.OnExit(e);

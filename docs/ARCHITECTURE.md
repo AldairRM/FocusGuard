@@ -3,8 +3,9 @@
 ## Camadas (dependências apontam para dentro)
 
 ```text
-Desktop (WPF) ──► Infrastructure (Windows, SQLite, log) ──► Application ──► Domain
-      └──────────────────────────────────────────────────►  (FocusService, ProfileService)
+Worker (serviço) ──► Infrastructure (Windows, SQLite, log, pipes) ──► Application ──► Domain
+Desktop (WPF)    ──► Infrastructure (cliente do pipe, atalhos, processos) ──► Application (contrato)
+NativeHost       ──► Infrastructure (verificação do servidor) ──► Application (contrato web)
 ```
 
 | Projeto | Responsabilidade | Depende de |
@@ -12,13 +13,14 @@ Desktop (WPF) ──► Infrastructure (Windows, SQLite, log) ──► Applicat
 | `FocusGuard.Domain` (`net9.0`) | Regras puras: `ExecutablePath`, `ApplicationRule(Set)`, `ProtectedExecutables`, `Profile`, `Schedule` (rotina semanal, ocorrências em UTC), `FocusSession` (snapshot), `UnlockPolicy`/`UnlockLevel`, `PasswordHash` (PBKDF2). Sem WPF, SQLite ou APIs do Windows. | — |
 | `FocusGuard.Application` (`net9.0`) | `BlockingEngine` (várias sessões), `FocusService` (sessões e desbloqueio), `ProfileService` (perfis/regras), `ScheduleService` (rotinas), `ScheduleRunner` (inicia sessões de rotina), `RuleRegistrationService`; portas `IProcessMonitor`, `IProcessController`, `IExecutableResolver`, `IProfileRepository`, `ISessionRepository`, `IScheduleRepository`. | Domain, Logging.Abstractions |
 | `FocusGuard.Infrastructure` (`net9.0-windows`) | `WmiProcessMonitor`, `WindowsProcessController` (Win32), `WindowsExecutableResolver` (COM ShellLink), `SqliteDatabase` + repositórios, `FileLoggerProvider`, `FocusGuardPaths`; `AddFocusGuardEngine()` para DI. | Application, System.Management, Microsoft.Data.Sqlite |
-| `FocusGuard.NativeHost` (`net9.0`, console) | Host de Native Messaging: stdin/stdout ↔ Named Pipe, valida mensagens. | Application |
+| `FocusGuard.Worker` (`net9.0-windows`, serviço/console) | Hospeda o motor: banco, restauração, rotinas, pipes do painel e do NativeHost (`EngineService`). | Infrastructure, Hosting.WindowsServices |
+| `FocusGuard.NativeHost` (`net9.0-windows`, console) | Host de Native Messaging: stdin/stdout ↔ Named Pipe, valida mensagens e confere o servidor. | Infrastructure |
 | `extension/` (TypeScript, MV3) | Extensão do Brave: DNR, página de bloqueio, SPA/abas abertas, popup. | — (contrato JSON) |
-| `FocusGuard.Desktop` (`net9.0-windows`, WPF) | View models (CommunityToolkit.Mvvm), janela, diálogos, bandeja (Hardcodet.NotifyIcon.Wpf), instância única. | Infrastructure |
+| `FocusGuard.Desktop` (`net9.0-windows`, WPF) | Painel: cliente do motor (`ControlClient`), view models (CommunityToolkit.Mvvm), diálogos, bandeja (Hardcodet.NotifyIcon.Wpf), instância única. | Infrastructure |
 
-O motor (`BlockingEngine` + `FocusService` + `ProfileService` + `ScheduleService`/`ScheduleRunner`) não conhece a UI: na Etapa 1–2 roda
-no processo desktop; na Etapa 4 a mesma composição (`AddFocusGuardEngine`) será hospedada no
-Worker (Windows Service) e o desktop passará a falar com ele via Named Pipes.
+O motor (`BlockingEngine` + `FocusService` + `ProfileService` + `ScheduleService`/`ScheduleRunner`) não conhece a UI. Até a Etapa 3 rodava
+no processo desktop; desde a Etapa 4 a composição (`AddFocusGuardEngine`) é hospedada no Worker
+(Windows Service) e o painel fala com ele via Named Pipes (`AddFocusGuardClient`).
 
 ## Fluxo de bloqueio
 
@@ -153,6 +155,70 @@ Brave (extensão MV3) ⇄ Native Messaging (stdin/stdout) ⇄ FocusGuard.NativeH
   - a chave privada não foi guardada (desnecessária para extensão não empacotada);
   - registro do host por `installer/register-native-host.ps1` (HKCU).
 
+## Serviço e Named Pipes (Etapa 4)
+
+```text
+Painel (FocusGuard.exe, usuário) ⇄ pipe FocusGuard.Control.v1 ⇄ FocusGuard.Worker (serviço, SYSTEM) ⇄ SQLite (%ProgramData%)
+Brave ⇄ Native Messaging ⇄ FocusGuard.NativeHost.exe (usuário) ⇄ pipe FocusGuard.Web.v1 ⇄ FocusGuard.Worker
+```
+
+- **Worker** (`FocusGuard.Worker`, `Microsoft.Extensions.Hosting.WindowsServices`):
+  - como serviço:
+    - roda como LocalSystem, com início automático e reinício após falha (configurado pelo
+      `install-service.ps1`);
+    - dados em `%ProgramData%\FocusGuard`, só para SYSTEM e Administradores;
+    - `--owner-sid` define o único usuário que pode usar os pipes;
+  - em modo console (desenvolvimento): dados e pipes do usuário atual;
+  - `EngineService` (hosted service), na ordem:
+    - marca a instância (evento global);
+    - abre o banco; se estiver corrompido, move para backup, recria e avisa o painel por
+      `StorageNotice`;
+    - restaura as sessões;
+    - inicia rotinas e os dois pipes;
+  - parar o serviço não encerra sessões (ficam salvas).
+- **Contrato do painel** (`Application/Control`, versão 1):
+  - mesmo framing do contrato web; pedido `{id, command, args}` → resposta `{id, result|error}`;
+  - o motor envia `state` completo a cada mudança e `event` para notificações (`processBlocked`,
+    `sessionEnded`, `scheduledSessionStarted`);
+  - `hello` com a versão é obrigatório antes de qualquer comando;
+  - argumentos validados: GUIDs não vazios, enums só por nome e definidos, dias da semana válidos;
+  - comando desconhecido → `unknown-command`; envelope malformado ou acima de 64 KB → conexão
+    encerrada;
+  - não há comando genérico nem execução arbitrária; os comandos são os casos de uso existentes
+    (perfis, programas, sites, rotinas, sessões, desbloqueio);
+  - o `ControlDispatcher` só traduz; as regras (níveis, sessão rigorosa) continuam nos serviços.
+- **O que o painel faz no contexto do usuário:**
+  - resolve atalhos `.lnk` (como SYSTEM, variáveis como `%USERPROFILE%` apontariam para outro
+    perfil) e lista os programas abertos (o serviço não vê as janelas da sessão do usuário);
+  - o motor só aceita `.exe` e revalida existência, caminho canônico e proteção; nome e atalho de
+    origem são só exibição (validados);
+  - o estado enviado ao painel nunca contém o hash da senha (`HasPassword`).
+- **Autenticação e autorização dos pipes** (`Infrastructure/Pipes`):
+  - ACL com leitura e escrita só para os usuários autorizados, controle total para o próprio motor e
+    **negação para a rede** (SID `NETWORK`);
+  - o servidor confere a identidade do cliente (impersonação em nível de *identificação*, após a
+    primeira mensagem); cliente fora da lista é desconectado sem resposta;
+  - limite de 8 conexões e de tamanho por mensagem; 10 s para a primeira mensagem;
+  - sem nenhuma instância aberta, o servidor cria o pipe com `FirstPipeInstance` e falha se outro
+    processo já usa o nome.
+- **O cliente confere o servidor** (`PipeServerVerifier`), para que outro usuário não crie um pipe com
+  o mesmo nome e receba comandos ou senhas:
+  - pelo PID do processo do servidor (`GetNamedPipeServerProcessId`);
+  - com o serviço instalado, só aceita o PID do serviço `FocusGuard`, consultado no SCM;
+  - sem o serviço, aceita processo do próprio usuário (modo console);
+  - pipes com nome trocado por variável (testes) aceitam o próprio usuário;
+  - os clientes se conectam com `TokenImpersonationLevel.Identification`: o servidor não pode agir
+    em nome do usuário.
+- **Painel** (`ControlClient`):
+  - reconecta a cada 2 s, refaz o `hello` e recebe o estado;
+  - sem conexão, mostra um aviso no topo e desabilita os comandos;
+  - comandos são assíncronos, com prazo de 30 s;
+  - fechar o painel não afeta o bloqueio.
+- **NativeHost:**
+  - deixou de usar `PipeOptions.CurrentUserOnly`, que exige servidor do mesmo usuário (o servidor
+    agora é SYSTEM);
+  - usa a mesma verificação de servidor.
+
 ## Níveis de desbloqueio (validados no `FocusService`, não na UI)
 
 `BlockingEngine.End` é `internal`: a UI só consegue encerrar uma sessão por
@@ -199,7 +265,7 @@ forma conservadora: nível desconhecido ou hash de senha corrompido → sessão 
 
 ## Log local
 
-`FileLoggerProvider` grava em `logs\focusguard.log` (UTF-8), rotação por tamanho (1 MB, 5 arquivos
+`FileLoggerProvider` grava em `logs\engine.log` (motor) e `logs\desktop.log` (painel), UTF-8, rotação por tamanho (1 MB, 5 arquivos
 antigos). Falhas de escrita são ignoradas. Senhas, textos de desbloqueio e hashes nunca são
 registrados (`PasswordHash.ToString()` devolve só o nome do algoritmo).
 
@@ -231,11 +297,16 @@ registrados (`PasswordHash.ToString()` devolve só o nome do algoritmo).
 | Identidade = caminho completo normalizado, sem distinção de caixa | Requisito: não bloquear só por nome. |
 | Snapshot do perfil na sessão | Editar o perfil nunca enfraquece a sessão em andamento. |
 | Sessões simultâneas = uma por perfil | Combina bloqueios; encerrar uma não libera regras de outra. |
-| Repositórios síncronos | Operações locais curtas; simplifica o motor orientado a eventos. A Etapa 4 (pipes) será assíncrona na borda. |
+| Repositórios síncronos | Operações locais curtas; simplifica o motor orientado a eventos. A borda (pipes) é assíncrona; o servidor executa cada pedido fora da thread de leitura. |
 | Log em arquivo próprio (sem Serilog) | Requisito simples (rotação por tamanho) sem nova dependência. |
 | Rotina = sessão com origem (rotina + ocorrência) | Reaproveita motor, snapshot, níveis e restauração; a origem impede reinício da ocorrência. |
 | Horários de rotina em hora local, ocorrências em UTC | O usuário pensa em "9h às 18h"; persistir/comparar em UTC evita ambiguidades. |
 | Extensão só leitura; contrato JSON com framing de 32 bits também no pipe | O motor continua a autoridade; um único framing para validar. |
 | DNR compilado por fecho de interseção + prioridade por especificidade | Precedência por perfil exata mesmo com `allow` global do DNR. |
 | TypeScript 5.9.3 (não 7.x) e `@types/chrome` 0.3.7, sem bundler | Versões maduras e fixadas; módulos ES nativos no service worker. |
+| Motor como serviço LocalSystem; painel e NativeHost como clientes | Fechar o painel não suspende o bloqueio; o serviço encerra processos elevados e usa eventos WMI do kernel. |
+| Binário do serviço copiado para `%ProgramFiles%`, dados em `%ProgramData%` com ACL própria | Um usuário comum não troca o executável que roda como SYSTEM nem edita o banco. |
+| ACL + identidade do cliente + verificação do servidor nos pipes | Defesa em camadas: só o dono usa os pipes, sem rede, e os clientes não falam com impostores. |
+| Atalhos e lista de programas resolvidos no painel | Contexto do usuário (perfil, janelas); o motor só revalida `.exe`. |
+| Banco corrompido no serviço → backup + banco novo + aviso | Sem UI no serviço; esperar uma decisão deixaria o computador sem proteção. O arquivo antigo é preservado. |
 | PBKDF2-SHA256 600k (BCL) | Algoritmo apropriado disponível sem dependências; parâmetros no próprio hash permitem evoluir. |

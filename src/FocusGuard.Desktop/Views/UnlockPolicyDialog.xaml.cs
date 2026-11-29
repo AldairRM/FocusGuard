@@ -9,13 +9,16 @@ namespace FocusGuard.Desktop.Views;
 
 public partial class UnlockPolicyDialog : Window
 {
-    private readonly UnlockPolicy _current;
+    private readonly UnlockLevel _currentLevel;
+    private readonly bool _hasPassword;
     private readonly Dictionary<UnlockLevel, RadioButton> _options = [];
 
-    public UnlockPolicyDialog(string profileName, UnlockPolicy current)
+    /// <param name="hasPassword">O perfil já tem senha (o painel nunca recebe o hash).</param>
+    public UnlockPolicyDialog(string profileName, UnlockLevel currentLevel, bool hasPassword)
     {
         InitializeComponent();
-        _current = current;
+        _currentLevel = currentLevel;
+        _hasPassword = hasPassword;
         Heading.Text = $"Perfil “{profileName}”";
 
         foreach (var level in Enum.GetValues<UnlockLevel>())
@@ -24,7 +27,7 @@ public partial class UnlockPolicyDialog : Window
             {
                 GroupName = "Level",
                 Margin = new Thickness(0, 0, 0, 10),
-                IsChecked = level == current.Level,
+                IsChecked = level == currentLevel,
                 Content = new StackPanel
                 {
                     Children =
@@ -40,7 +43,7 @@ public partial class UnlockPolicyDialog : Window
             Levels.Children.Add(option);
         }
 
-        KeepPasswordHint.Visibility = current.Password is null ? Visibility.Collapsed : Visibility.Visible;
+        KeepPasswordHint.Visibility = hasPassword ? Visibility.Visible : Visibility.Collapsed;
         UpdatePasswordPanel();
     }
 
@@ -60,7 +63,7 @@ public partial class UnlockPolicyDialog : Window
         {
             var first = PasswordBox1.Password;
             var second = PasswordBox2.Password;
-            var keepCurrent = first.Length == 0 && second.Length == 0 && _current.Password is not null;
+            var keepCurrent = first.Length == 0 && second.Length == 0 && _hasPassword;
 
             if (!keepCurrent)
             {
@@ -80,10 +83,10 @@ public partial class UnlockPolicyDialog : Window
             }
         }
 
-        if (level == UnlockLevel.Strict && _current.Level != UnlockLevel.Strict
+        if (level == UnlockLevel.Strict && _currentLevel != UnlockLevel.Strict
             && MessageBox.Show(
                 this,
-                "No nível Rigoroso, as sessões deste perfil não podem ser encerradas antes do fim e o FocusGuard não pode ser fechado pelo menu enquanto elas durarem.\n\nDeseja continuar?",
+                "No nível Rigoroso, as sessões deste perfil não podem ser encerradas antes do fim e alterações que enfraquecem o perfil ficam bloqueadas enquanto elas durarem.\n\nDeseja continuar?",
                 "Nível Rigoroso",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning,
